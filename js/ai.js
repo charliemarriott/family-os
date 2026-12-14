@@ -1,0 +1,331 @@
+// Family OS assistant ("Ask").
+//
+// Three ways it can think, picked automatically:
+//  1. server: the online backend's AI function (OpenRouter key kept on the server)
+//  2. own key: demo mode with an OpenRouter key pasted into Settings (kept on this device)
+//  3. demo: simple built-in rules, free and offline, so it always works
+//
+// Whichever is used, the assistant can answer questions about the family and
+// take actions: add to the calendar, pass on messages, remember things.
+
+import { store, uid } from './store.js';
+import { interpret, extractWhen, startOfDay, personByWord } from './parser.js';
+import { now, fmtTime, fmtDay, eventsFor, whoLabel, nameOf, createRelay, relayForSender } from './brain.js';
+
+const DAY = 864e5;
+const KEY_STORE = 'familyos.openrouterKey';
+export const FREE_ROUTER = 'openrouter/free';
+
+export const ownKey = {
+  get: () => localStorage.getItem(KEY_STORE) || '',
+  set: (k) => (k ? localStorage.setItem(KEY_STORE, k.trim()) : localStorage.removeItem(KEY_STORE)),
+};
+
+export function aiMode() {
+  if (store.backend?.aiServer) return 'server';
+  if (ownKey.get()) return 'own-key';
+  return 'demo';
+}
+
+export function aiModeLabel(mode = aiMode()) {
+  return {
+    server: 'AI on: OpenRouter, through your Family OS server',
+    'own-key': 'AI on: OpenRouter, with the key saved on this device',
+    demo: 'Demo brain: simple built-in rules, no AI yet',
+  }[mode];
+}
+
+// Only free models unless someone deliberately changes the server settings.
+export function safeModel(model) {
+  const m = (model || '').trim();
+  if (!m) return FREE_ROUTER;
+  return m === FREE_ROUTER || m.endsWith(':free') ? m : FREE_ROUTER;
+}
+
+// ---------- What the assistant knows ----------
+const pad = (n) => String(n).padStart(2, '0');
+const localStamp = (ms) => {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+const dayLabel = (ms) => new Date(ms).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+
+export function buildContext(personId = store.state.meId) {
+  const s = store.state;
+  const t = now();
+  const me = store.person(personId);
+  const lines = [];
+  lines.push(`Now: ${new Date(t).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}, ${localStamp(t).slice(11)} (UK time).`);
+  lines.push(`You are talking to: ${me?.name} (id "${me?.id}", ${me?.role}).`);
+  lines.push(`Family "${s.family?.name || 'Family'}":`);
+  for (const p of s.people) lines.push(`- id "${p.id}": ${p.name}, ${p.role}${p.birthday ? `, birthday ${p.birthday}` : ''}${p.note ? `. ${p.note}` : ''}`);
+
+  lines.push('\nCalendar (yesterday to 3 weeks ahead):');
+  const evs = eventsFor('all', startOfDay(t) - DAY, startOfDay(t) + 21 * DAY);
+  if (!evs.length) lines.push('- (empty)');
+  for (const e of evs) {
+    const when = e.allDay ? `${dayLabel(e.start)} all day` : `${dayLabel(e.start)} ${localStamp(e.start).slice(11)}-${localStamp(e.end).slice(11)}`;
+    lines.push(`- [${e.id}] ${when} | ${e.title} | ${e.people.join(', ')}${e.location ? ` | at ${e.location}` : ''}`);
+  }
+
+  const open = s.relays.filter((r) => (r.to === personId || r.from === personId) && r.status !== 'done');
+  if (open.length) {
+    lines.push('\nOpen messages and reminders involving them:');
+    for (const r of open.slice(0, 15)) lines.push(`- ${nameOf(r.from)} -> ${nameOf(r.to)}: ${r.kind} "${r.text}" (${r.status})`);
+  }
+
+  const mems = s.memories.slice(-60);
+  if (mems.length) {
+    lines.push('\nThings Family OS remembers:');
+    for (const m of mems) lines.push(`- (about ${m.about}${m.private ? ', private to this person' : ''}) ${m.text}`);
+  }
+  return lines.join('\n');
+}
+
+const SYSTEM = `You are Family OS, a calm, warm, practical assistant for one family, like a brilliant family PA.
+You take logistics off the parents' plates: the calendar, passing messages between family members at good moments, reminders, and remembering useful facts.
+British English. Be brief and plain: one to four short sentences, no lists unless asked, no emojis.
+Only use facts from the context. If you don't know, say so and suggest what to add.
+Never invent events. Times are UK local time.
+
+You can take actions. Reply with ONLY a JSON object, no other text, in this shape:
+{"reply": "what you say to the person",
+ "actions": [ ... zero or more of:
+   {"type": "add_event", "title": "Dentist", "people": ["harry"], "start": "YYYY-MM-DD HH:mm", "end": "YYYY-MM-DD HH:mm", "allDay": false, "location": ""},
+   {"type": "update_event", "id": "event id from the calendar", "title": "...", "start": "...", "end": "..."},
+   {"type": "delete_event", "id": "event id"},
+   {"type": "relay", "kind": "ask" | "remind" | "tell", "to": ["mum"], "text": "about the black tie (worded as the sender would say it after the verb)"},
+   {"type": "todo", "text": "to book the MOT"},
+   {"type": "remember", "about": "person id or all", "text": "a short fact worth remembering", "private": false}
+ ]}
+Use people ids exactly as given. "everyone" means use "all" in people for events.
+Only take actions the person clearly asked for, or obviously wants (for example "Harry's got a dentist appointment Thursday at 3" means add it).
+Use "remember" when they tell you a lasting fact (allergies, sizes, routines, preferences) or say "remember".
+For relays, Family OS delivers the message at the recipient's next good moment, so say that.`;
+
+// ---------- Talking to the model ----------
+async function callModel(messages) {
+  const mode = aiMode();
+  const model = safeModel(store.state.prefs.aiModel);
+  if (mode === 'server') {
+    const r = await store.backend.aiServer({ messages, model });
+    return r.text || '';
+  }
+  const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${ownKey.get()}`, 'Content-Type': 'application/json', 'X-Title': 'Family OS' },
+    body: JSON.stringify({ model, messages, max_tokens: 900, temperature: 0.3 }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (res.status === 401) throw new Error('OpenRouter didn’t accept that key. Check it in Settings.');
+    if (res.status === 429) throw new Error('The free AI allowance is used up for now. It resets daily.');
+    if (res.status === 402) throw new Error('OpenRouter wants credit for that model. Family OS only uses free models, so pick one ending in :free.');
+    throw new Error(data?.error?.message || `OpenRouter said ${res.status}`);
+  }
+  return data.choices?.[0]?.message?.content || '';
+}
+
+function parseReply(text) {
+  const m = text.match(/\{[\s\S]*\}/);
+  if (m) {
+    try {
+      const j = JSON.parse(m[0]);
+      if (typeof j.reply === 'string') return { reply: j.reply, actions: Array.isArray(j.actions) ? j.actions : [] };
+    } catch { /* not JSON */ }
+  }
+  return { reply: text.replace(/```[a-z]*|```/g, '').trim() || 'Sorry, I lost my train of thought. Try again?', actions: [] };
+}
+
+// ---------- Doing things ----------
+const parseStamp = (s) => {
+  const m = String(s || '').match(/(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2}))?/);
+  if (!m) return null;
+  return new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0)).getTime();
+};
+
+function validPeople(list) {
+  const ids = new Set(store.state.people.map((p) => p.id));
+  const out = (list || []).map((x) => String(x).toLowerCase()).filter((x) => x === 'all' || ids.has(x));
+  return out.length ? out : [store.state.meId];
+}
+
+// Applies actions and returns plain-English notes of what was done.
+export function applyActions(actions, source = 'ai') {
+  const done = [];
+  const s = store.state;
+  for (const a of actions || []) {
+    try {
+      if (a.type === 'add_event') {
+        const start = parseStamp(a.start);
+        if (!start || !a.title) continue;
+        const allDay = !!a.allDay || !/\d{1,2}:\d{2}/.test(a.start);
+        let end = parseStamp(a.end);
+        if (allDay) end = startOfDay(start) + DAY;
+        if (!end || end <= start) end = start + 3600e3;
+        const ev = { id: uid(), title: String(a.title).slice(0, 120), people: validPeople(a.people), start: allDay ? startOfDay(start) : start, end, allDay, location: a.location || '', source, createdBy: s.meId };
+        s.events.push(ev);
+        done.push(`Added ${ev.title} (${whoLabel(ev)}, ${fmtDay(ev.start)}${allDay ? '' : ` ${fmtTime(ev.start)}`})`);
+      } else if (a.type === 'update_event') {
+        const ev = s.events.find((e) => e.id === a.id);
+        if (!ev) continue;
+        if (a.title) ev.title = String(a.title).slice(0, 120);
+        const st = parseStamp(a.start); const en = parseStamp(a.end);
+        if (st) { const len = ev.end - ev.start; ev.start = st; ev.end = en && en > st ? en : st + len; }
+        if (a.people) ev.people = validPeople(a.people);
+        done.push(`Updated ${ev.title} (${fmtDay(ev.start)} ${ev.allDay ? '' : fmtTime(ev.start)})`.trim());
+      } else if (a.type === 'delete_event') {
+        const ev = s.events.find((e) => e.id === a.id);
+        if (!ev) continue;
+        s.events = s.events.filter((e) => e.id !== a.id);
+        done.push(`Removed ${ev.title} from the calendar`);
+      } else if (a.type === 'relay') {
+        const to = validPeople(a.to).filter((x) => x !== 'all' && x !== s.meId);
+        const kind = ['ask', 'remind', 'tell'].includes(a.kind) ? a.kind : 'tell';
+        if (!to.length || !a.text) continue;
+        const made = createRelay({ from: s.meId, to, kind, text: String(a.text), notBefore: null, urgent: false });
+        done.push(`${relayForSender(made[0])}${made.length > 1 ? ` (and ${made.length - 1} more)` : ''}, at their next good moment`);
+      } else if (a.type === 'todo') {
+        if (!a.text) continue;
+        const text = /^to\b/i.test(a.text) ? a.text : `to ${a.text}`;
+        createRelay({ from: s.meId, to: [s.meId], kind: 'remind', text, notBefore: null, self: true });
+        done.push(`Added to your to-dos: ${text.replace(/^to\s+/i, '')}`);
+      } else if (a.type === 'remember') {
+        if (!a.text) continue;
+        const about = a.about && (a.about === 'all' || store.person(a.about)) ? a.about : 'all';
+        s.memories.push({ id: uid(), about, text: String(a.text).slice(0, 400), private: !!a.private, ownerUser: s.user?.id, ownerPerson: s.meId, source, created: now() });
+        done.push(`Remembered${a.private ? ' (just for you)' : ''}: ${a.text}`);
+      }
+    } catch (e) {
+      console.warn('Action failed', a, e);
+    }
+  }
+  return done;
+}
+
+// ---------- The demo brain (no AI) ----------
+function demoAnswer(text) {
+  const s = store.state;
+  const t = now();
+  const lower = text.toLowerCase().trim();
+
+  // "remember that ..." / "note that ..."
+  let m = lower.match(/^(?:please\s+)?(?:remember|note|don'?t forget)\s+(?:that\s+)(.+)$/i);
+  if (m) {
+    const fact = text.trim().replace(/^(?:please\s+)?(?:remember|note|don'?t forget)\s+that\s+/i, '');
+    const firstWord = fact.split(/\s+/)[0];
+    const who = personByWord(firstWord, s.people, s.meId);
+    const priv = /\b(just for me|private|privately|only me)\b/i.test(fact);
+    return {
+      reply: priv ? 'Got it. I’ll keep that just for you.' : 'Got it. I’ll remember that.',
+      actions: [{ type: 'remember', about: who?.id || 'all', text: capital(fact.replace(/\s*\(?(just for me|private|privately|only me)\)?\s*/i, ' ').trim()), private: priv }],
+    };
+  }
+
+  // What do you remember?
+  if (/\b(what do you (know|remember)|memories|memory)\b/.test(lower)) {
+    const who = s.people.find((p) => lower.includes(p.name.toLowerCase()));
+    const list = s.memories.filter((x) => !who || x.about === who.id);
+    if (!list.length) return { reply: who ? `I don’t have anything saved about ${who.name} yet. Tell me, starting with “remember that”.` : 'Nothing saved yet. Tell me things starting with “remember that”.', actions: [] };
+    return { reply: list.slice(-5).map((x) => x.text).join(' '), actions: [] };
+  }
+
+  const question = /\?$/.test(lower) || /^(what|when|who|where|is|are|does|do|have|has|am|can|should|how|any)\b/.test(lower);
+  if (question) {
+    const who = s.people.find((p) => new RegExp(`\\b${p.name.toLowerCase()}\\b`).test(lower))
+      || (/\b(mum|mom)\b/.test(lower) && store.person('mum')) || (/\bdad\b/.test(lower) && store.person('dad'));
+    const pid = /\b(everyone|family|we|us)\b/.test(lower) ? 'all' : who?.id || s.meId;
+    const label = pid === 'all' ? 'the family' : pid === s.meId ? 'you' : nameOf(pid);
+
+    // "when is the dentist?"
+    const when = lower.match(/^when(?:'s| is| are| does| do)?\s+(?:the\s+|my\s+|our\s+|[a-z]+'s\s+)?(.+?)\??$/);
+    if (when) {
+      const words = when[1].split(/\s+/).filter((w) => w.length > 2 && !s.people.some((p) => p.name.toLowerCase() === w));
+      const hit = s.events.filter((e) => e.end > t && words.some((w) => e.title.toLowerCase().includes(w))).sort((a, b) => a.start - b.start)[0];
+      if (hit) return { reply: `${hit.title} is ${fmtDay(hit.start).toLowerCase() === 'today' ? 'today' : fmtDay(hit.start)}${hit.allDay ? '' : ` at ${fmtTime(hit.start)}`}, for ${whoLabel(hit)}.`, actions: [] };
+      return { reply: 'I can’t find that in the calendar. If you tell me when it is, I’ll add it.', actions: [] };
+    }
+
+    // "what's on tomorrow?", "is Harry busy Thursday?"
+    const w = extractWhen(text, t);
+    let from = startOfDay(t); let to = from + DAY; let span = 'today';
+    if (w.date !== null) { from = w.date; to = from + DAY; span = fmtDay(from).toLowerCase() === 'tomorrow' ? 'tomorrow' : `on ${fmtDay(from)}`; }
+    if (/\bthis week\b/.test(lower)) { from = startOfDay(t); to = from + 7 * DAY; span = 'over the next week'; }
+    if (/\bweekend\b/.test(lower)) { const wd = new Date(t).getDay(); from = startOfDay(t) + ((6 - wd + 7) % 7) * DAY; to = from + 2 * DAY; span = 'at the weekend'; }
+    const list = eventsFor(pid, from, to);
+    if (!list.length) return { reply: `Nothing in the calendar for ${label} ${span}.`, actions: [] };
+    const items = list.map((e) => `${e.title}${pid === 'all' ? ` (${whoLabel(e)})` : ''} ${e.allDay ? 'all day' : `at ${fmtTime(e.start)}`}${to - from > DAY ? ` ${fmtDay(e.start)}` : ''}`);
+    const whoHas = label === 'you' ? 'you’ve got' : `${label} has`;
+    return { reply: `${capital(span)}, ${whoHas} ${items.length === 1 ? 'one thing' : `${items.length} things`}: ${items.join('; ')}.`, actions: [] };
+  }
+
+  // Otherwise treat it like the main box: events, messages, to-dos.
+  const r = interpret(text, { people: s.people, meId: s.meId, now: t });
+  if (r.type === 'event') {
+    const pad2 = (ms) => localStamp(ms);
+    return { reply: 'Done, that’s in the calendar.', actions: [{ type: 'add_event', title: r.title, people: r.people, start: r.allDay ? pad2(r.start).slice(0, 10) : pad2(r.start), end: pad2(r.end), allDay: r.allDay }] };
+  }
+  if (r.type === 'relay' && !r.self) {
+    return { reply: 'Okay. I’ll pass that on at their next good moment.', actions: [{ type: 'relay', kind: r.kind, to: r.to, text: r.text }] };
+  }
+  if (r.type === 'relay' && r.self) {
+    return { reply: 'Added to your to-dos. I’ll nudge you at good moments until it’s done.', actions: [{ type: 'todo', text: r.text }] };
+  }
+  return { reply: 'I’m running on simple rules for now, so I can do calendar questions, adding things, passing messages on and remembering facts. Real AI switches on in Settings.', actions: [] };
+}
+
+function capital(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; }
+
+// ---------- Main entry ----------
+// Sends one message from the person, applies any actions, and returns the
+// assistant's chat message.
+export async function ask(text) {
+  const s = store.state;
+  const userMsg = { id: uid(), role: 'user', text, at: now() };
+  s.chat.push(userMsg);
+  store.save();
+
+  let result;
+  let usedMode = aiMode();
+  try {
+    if (usedMode === 'demo') {
+      result = demoAnswer(text);
+    } else {
+      const history = s.chat.slice(-12, -1).map((m) => ({ role: m.role, content: m.role === 'assistant' ? JSON.stringify({ reply: m.text, actions: [] }) : m.text }));
+      const raw = await callModel([
+        { role: 'system', content: `${SYSTEM}\n\n--- CONTEXT ---\n${buildContext()}` },
+        ...history,
+        { role: 'user', content: text },
+      ]);
+      result = parseReply(raw);
+    }
+  } catch (e) {
+    // If the AI can't be reached, fall back to the demo brain rather than fail.
+    result = demoAnswer(text);
+    result.reply = `${result.reply}\n\n(${e.message} I used the simple built-in rules instead.)`;
+    usedMode = 'demo';
+  }
+
+  const before = store.snapshot();
+  const done = applyActions(result.actions, usedMode === 'demo' ? 'text' : 'ai');
+  const reply = { id: uid(), role: 'assistant', text: result.reply, actions: done.length ? done : null, at: now(), mode: usedMode };
+  s.chat.push(reply);
+  store.save();
+  return { reply, undo: done.length ? before : null };
+}
+
+// A warmer, AI-written morning rundown (only when AI is on and asked for).
+export async function aiRundown(personId, plainLines) {
+  if (aiMode() === 'demo') return null;
+  const raw = await callModel([
+    { role: 'system', content: `You write a short spoken morning briefing for one family member. British English, warm but brisk, 3 to 5 sentences, no lists, no emojis. Mention what matters most first, including anything they need to bring or do. Use only the facts given. Reply with plain text only.\n\n--- CONTEXT ---\n${buildContext(personId)}` },
+    { role: 'user', content: `Write today's briefing for ${nameOf(personId)}. The plain version is: ${plainLines.join(' ')}` },
+  ]);
+  return raw.replace(/^["\s]+|["\s]+$/g, '');
+}
+
+// Quick check from Settings that the AI is working.
+export async function testAI() {
+  const raw = await callModel([{ role: 'user', content: 'Reply with just the word: ready' }]);
+  return raw.trim().slice(0, 60);
+}

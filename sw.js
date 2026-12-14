@@ -1,9 +1,10 @@
 // Family OS service worker: keeps a copy of the app on the phone so it opens
 // instantly and still works with no signal. Bump VERSION when files change.
-const VERSION = 'familyos-v1';
+const VERSION = 'familyos-v2';
 const FILES = [
   './', './index.html', './css/app.css',
-  './js/app.js', './js/brain.js', './js/parser.js', './js/store.js',
+  './js/app.js', './js/brain.js', './js/parser.js', './js/store.js', './js/ui.js', './js/auth.js', './js/ai.js', './js/config.js',
+  './js/backend/index.js', './js/backend/local.js',
   './manifest.webmanifest', './icons/favicon.svg', './icons/icon-192.png', './icons/apple-touch-icon.png',
 ];
 

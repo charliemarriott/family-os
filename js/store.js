@@ -1,30 +1,50 @@
-// Family OS: where the family's data lives.
+// Family OS: the family's data while the app is open.
 //
-// In this prototype everything is saved in the browser on this one device
-// (localStorage). Nothing is sent anywhere. Sharing between everyone's phones
-// needs a small online database, which is the next step after the prototype.
+// `store.state` holds everything the screens show. Changes are written with
+// store.save(), which hands them to the backend: either this device only
+// (demo mode) or the shared online database (Supabase), see js/backend/.
 
 import { startOfDay } from './parser.js';
 
-const KEY = 'familyos.v1';
 const HOUR = 3600e3;
+const DEVICE_KEY = 'familyos.device.v2';
 
 export const PERSON_COLOURS = ['#C8553D', '#3D6FA8', '#7A5BA6', '#C9921A', '#2E8B7A', '#B84A7E', '#5C7A2E', '#8A6A4F'];
 
 export function uid() {
-  return Math.random().toString(36).slice(2, 10);
+  if (crypto?.randomUUID) return crypto.randomUUID().replace(/-/g, '').slice(0, 12);
+  return Math.random().toString(36).slice(2, 14);
 }
 
 // Good times to bring things up, in minutes from midnight.
-const DEFAULT_GOOD_TIMES = [
+export const DEFAULT_GOOD_TIMES = [
   [7 * 60 + 30, 8 * 60 + 15],
   [12 * 60 + 30, 13 * 60 + 30],
   [19 * 60 + 30, 21 * 60 + 30],
 ];
 
-// Demo family and demo week. All made up, and always placed around "today"
-// so the prototype looks alive whenever it is opened.
-export function demoState(now) {
+export const DEFAULT_PREFS = {
+  rundownHour: 7,
+  theme: 'system', // system | light | dark
+  readAloud: true,
+  aiRundown: false,
+  aiModel: '', // empty means the server's default
+  composerAI: true, // send questions in the box to the assistant
+};
+
+// The demo family: Mum, Dad, and Charlie (oldest), Harry and Monty (youngest).
+// Everything here is made up, and placed around "today" so it looks alive.
+export function demoPeople() {
+  return [
+    { id: 'mum', name: 'Mum', role: 'parent', aliases: [], colour: PERSON_COLOURS[0], goodTimes: [[9 * 60 + 30, 10 * 60 + 30], [13 * 60, 14 * 60], [20 * 60, 21 * 60 + 30]] },
+    { id: 'dad', name: 'Dad', role: 'parent', aliases: [], colour: PERSON_COLOURS[1], goodTimes: [[7 * 60, 7 * 60 + 45], [18 * 60 + 30, 21 * 60]] },
+    { id: 'charlie', name: 'Charlie', role: 'child', aliases: ['charles'], colour: PERSON_COLOURS[2], goodTimes: DEFAULT_GOOD_TIMES, note: 'Oldest. At university.' },
+    { id: 'harry', name: 'Harry', role: 'child', aliases: [], colour: PERSON_COLOURS[3], goodTimes: [[7 * 60 + 15, 8 * 60], [16 * 60, 17 * 60], [19 * 60, 21 * 60]], note: 'Middle.' },
+    { id: 'monty', name: 'Monty', role: 'child', aliases: ['mont'], colour: PERSON_COLOURS[4], goodTimes: [[7 * 60 + 15, 8 * 60], [15 * 60 + 45, 17 * 60], [18 * 60 + 30, 19 * 60 + 30]], note: 'Youngest.' },
+  ];
+}
+
+export function demoData(now) {
   const d0 = startOfDay(now);
   const at = (dayOffset, h, m = 0) => {
     const d = new Date(d0);
@@ -35,13 +55,8 @@ export function demoState(now) {
   const wd = new Date(now).getDay();
   const nextThu = (4 - wd + 7) % 7 || 7;
   const nextSun = (7 - wd) % 7 || 7;
-
-  const people = [
-    { id: 'mum', name: 'Mum', role: 'parent', aliases: [], colour: PERSON_COLOURS[0], goodTimes: [[9 * 60 + 30, 10 * 60 + 30], [13 * 60, 14 * 60], [20 * 60, 21 * 60 + 30]] },
-    { id: 'dad', name: 'Dad', role: 'parent', aliases: [], colour: PERSON_COLOURS[1], goodTimes: [[7 * 60, 7 * 60 + 45], [18 * 60 + 30, 21 * 60]] },
-    { id: 'charlie', name: 'Charlie', role: 'child', aliases: ['charles'], colour: PERSON_COLOURS[2], goodTimes: DEFAULT_GOOD_TIMES },
-    { id: 'harry', name: 'Harry', role: 'child', aliases: [], colour: PERSON_COLOURS[3], goodTimes: [[7 * 60 + 15, 8 * 60], [16 * 60, 17 * 60], [19 * 60, 21 * 60]] },
-  ];
+  const nextWed = (3 - wd + 7) % 7 || 7;
+  const nextSat = (6 - wd + 7) % 7 || 7;
 
   const ev = (title, people, start, hours, extra = {}) => ({
     id: uid(), title, people, start, end: start + hours * HOUR, allDay: false, source: 'demo', createdBy: 'mum', ...extra,
@@ -51,85 +66,115 @@ export function demoState(now) {
   });
 
   const events = [
-    ev('School run', ['mum', 'harry'], at(0, 8, 15), 0.5),
+    ev('School run', ['mum', 'harry', 'monty'], at(0, 8, 15), 0.5),
     ev('Pilates', ['mum'], at(0, 18, 30), 1),
+    ev('Swimming lesson', ['monty'], at(0, 16, 30), 0.75, { location: 'Leisure centre' }),
     ev('Football training', ['harry'], at(1, 16, 30), 1.5, { createdBy: 'harry', source: 'text' }),
     allDay('Bin day', ['all'], 1),
     ev('Car service', ['dad'], at(2, 8, 30), 2, { createdBy: 'dad', source: 'email' }),
     ev('House viewing', ['mum', 'dad'], at(2, 11, 0), 1),
+    ev('Nativity play', ['monty', 'mum', 'dad'], at(nextWed, 14, 0), 1.5, { source: 'email', location: 'School hall' }),
     ev('Dentist', ['harry'], at(nextThu, 15, 0), 1, { source: 'email' }),
     ev("Charlie's train home", ['charlie'], at(4, 17, 45), 2, { createdBy: 'charlie', source: 'text' }),
+    ev("Monty's friend's party", ['monty'], at(nextSat, 11, 0), 2, { createdBy: 'dad' }),
     ev('Sunday lunch at Gran’s', ['all'], at(nextSun, 13, 0), 3),
     ev('Parents’ evening', ['mum', 'dad', 'harry'], at(8, 18, 0), 1.5, { source: 'email' }),
   ];
 
+  const relay = (o) => ({
+    id: uid(), notBefore: null, deliverAt: null, deliveredAt: null, status: 'queued', reply: null, repliedAt: null,
+    chases: 0, lastNudgedAt: null, urgent: false, self: false, ...o,
+  });
   const relays = [
-    {
-      id: uid(), from: 'charlie', to: 'mum', kind: 'ask', text: 'about my black tie for the ball',
-      created: now - 2 * HOUR, notBefore: null, deliverAt: null, deliveredAt: null, status: 'queued',
-      reply: null, chases: 0, lastNudgedAt: null,
-    },
-    {
-      id: uid(), from: 'mum', to: 'harry', kind: 'remind', text: 'to take the bins out tonight',
-      created: at(-1, 10, 0), notBefore: null, deliverAt: at(-1, 19, 0), deliveredAt: at(-1, 19, 0), status: 'delivered',
-      reply: null, chases: 1, lastNudgedAt: at(-1, 19, 0),
-    },
-    {
-      id: uid(), from: 'harry', to: 'mum', kind: 'ask', text: 'if I can go to Sam’s on Saturday',
-      created: at(-1, 16, 20), notBefore: null, deliverAt: at(-1, 20, 0), deliveredAt: at(-1, 20, 0), status: 'done',
-      reply: 'Yes, back by 10 please', repliedAt: at(-1, 20, 10), chases: 0, lastNudgedAt: at(-1, 20, 0),
-    },
-    {
-      id: uid(), from: 'dad', to: 'charlie', kind: 'tell', text: 'that your railcard renewal came through',
-      created: at(-1, 9, 0), notBefore: null, deliverAt: at(-1, 12, 30), deliveredAt: at(-1, 12, 30), status: 'delivered',
-      reply: null, chases: 0, lastNudgedAt: at(-1, 12, 30),
-    },
+    relay({ from: 'charlie', to: 'mum', kind: 'ask', text: 'about my black tie for the ball', created: now - 2 * HOUR }),
+    relay({ from: 'mum', to: 'harry', kind: 'remind', text: 'to take the bins out tonight', created: at(-1, 10, 0), deliverAt: at(-1, 19, 0), deliveredAt: at(-1, 19, 0), status: 'delivered', chases: 1, lastNudgedAt: at(-1, 19, 0) }),
+    relay({ from: 'harry', to: 'mum', kind: 'ask', text: 'if I can go to Sam’s on Saturday', created: at(-1, 16, 20), deliverAt: at(-1, 20, 0), deliveredAt: at(-1, 20, 0), status: 'done', reply: 'Yes, back by 10 please', repliedAt: at(-1, 20, 10), lastNudgedAt: at(-1, 20, 0) }),
+    relay({ from: 'dad', to: 'charlie', kind: 'tell', text: 'that your railcard renewal came through', created: at(-1, 9, 0), deliverAt: at(-1, 12, 30), deliveredAt: at(-1, 12, 30), status: 'delivered', lastNudgedAt: at(-1, 12, 30) }),
+    relay({ from: 'mum', to: 'monty', kind: 'remind', text: 'to pack your swimming kit', created: at(0, 7, 0), deliverAt: at(0, 7, 30), deliveredAt: at(0, 7, 30), status: 'delivered', lastNudgedAt: at(0, 7, 30) }),
   ];
 
-  return {
-    version: 1,
-    meId: null,
-    people,
-    events,
-    relays,
-    settings: { clockOffset: 0, notifiedIds: [], rundownHour: 7 },
-  };
+  const memories = [
+    { id: uid(), about: 'monty', text: 'Monty’s swimming kit lives in the blue bag by the back door.', private: false, ownerPerson: 'mum', source: 'user', created: at(-6, 9, 0) },
+    { id: uid(), about: 'harry', text: 'Harry has football training every Tuesday after school.', private: false, ownerPerson: 'harry', source: 'user', created: at(-10, 18, 0) },
+    { id: uid(), about: 'all', text: 'Sunday lunch is usually at Gran’s once a month.', private: false, ownerPerson: 'dad', source: 'user', created: at(-20, 12, 0) },
+    { id: uid(), about: 'charlie', text: 'Charlie’s term ends mid-December; exams in January.', private: false, ownerPerson: 'charlie', source: 'user', created: at(-3, 20, 0) },
+  ];
+
+  return { people: demoPeople(), events, relays, memories };
+}
+
+// Settings that only belong to this browser (not synced).
+function loadDevice() {
+  try { return JSON.parse(localStorage.getItem(DEVICE_KEY)) || {}; } catch { return {}; }
 }
 
 export const store = {
+  // { family, people, events, relays, memories, chat, meId, user, prefs, device, mode }
   state: null,
+  backend: null,
+  listeners: new Set(),
 
-  load(now) {
-    try {
-      const raw = localStorage.getItem(KEY);
-      if (raw) {
-        this.state = JSON.parse(raw);
-        return this.state;
-      }
-    } catch (e) {
-      console.warn('Could not read saved data, starting fresh', e);
-    }
-    this.state = demoState(now);
-    this.save();
-    return this.state;
+  init(backend) {
+    this.backend = backend;
+  },
+
+  // Called after sign in with what the backend loaded.
+  setLoaded(loaded) {
+    const device = { clockOffset: 0, notifiedIds: [], viewAs: null, ...loadDevice() };
+    this.state = {
+      family: loaded.family,
+      people: loaded.people || [],
+      events: loaded.events || [],
+      relays: loaded.relays || [],
+      memories: loaded.memories || [],
+      chat: loaded.chat || [],
+      user: loaded.user,
+      myPersonId: loaded.personId || null,
+      prefs: { ...DEFAULT_PREFS, ...(loaded.prefs || {}) },
+      device,
+      // Old screens use settings.* for the pretend clock and notifications.
+      settings: device,
+    };
+    // Demo mode lets you look at the app as someone else in the family.
+    const viewAs = this.backend?.isDemo && device.viewAs && this.person(device.viewAs) ? device.viewAs : null;
+    this.state.meId = viewAs || this.state.myPersonId;
+  },
+
+  clear() {
+    this.state = null;
   },
 
   save() {
-    try {
-      localStorage.setItem(KEY, JSON.stringify(this.state));
-    } catch (e) {
-      console.warn('Could not save', e);
-    }
+    if (!this.state) return;
+    try { localStorage.setItem(DEVICE_KEY, JSON.stringify(this.state.device)); } catch { /* full */ }
+    this.backend?.save(this.state);
   },
 
-  reset(now) {
-    const meId = this.state?.meId ?? null;
-    this.state = demoState(now);
-    this.state.meId = meId;
-    this.save();
+  // Replace shared data after someone else changed it.
+  applyRemote(loaded) {
+    if (!this.state) return;
+    for (const k of ['family', 'people', 'events', 'relays', 'memories']) {
+      if (loaded[k]) this.state[k] = loaded[k];
+    }
+    this.listeners.forEach((fn) => fn());
+  },
+
+  onChange(fn) {
+    this.listeners.add(fn);
   },
 
   person(id) {
-    return this.state.people.find((p) => p.id === id);
+    return this.state?.people.find((p) => p.id === id);
+  },
+
+  // Undo support: a copy of the shared data, restored with restore().
+  snapshot() {
+    const { people, events, relays, memories, chat } = this.state;
+    return JSON.stringify({ people, events, relays, memories, chat });
+  },
+
+  restore(snap) {
+    Object.assign(this.state, JSON.parse(snap));
+    this.save();
   },
 };

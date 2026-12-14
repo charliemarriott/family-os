@@ -1,43 +1,26 @@
 // Family OS: the screens and buttons.
 
-import { store, PERSON_COLOURS, uid } from './store.js';
+import { store, PERSON_COLOURS, uid, demoData } from './store.js';
 import { interpret, parseEmail, startOfDay } from './parser.js';
 import {
   now, tick, fmtTime, fmtDay, fmtDate, fmtAgo, fmtIn, eventWhen, nameOf, isFor, eventsFor, whoLabel,
   createRelay, sendNow, answer, snooze, relayForRecipient, relayForSender, relayStatus, nudgesFor, rundownFor,
 } from './brain.js';
+import { $, esc, I, avatar, openSheet, closeSheet, forceCloseSheet, toast, markUndo, takeUndo, applyTheme } from './ui.js';
+import { pickBackend } from './backend/index.js';
+import { showSignIn, showFamilySetup, showPickPerson, showLoading, hideAuth } from './auth.js';
+import { ask, aiMode, aiModeLabel, ownKey, testAI, aiRundown, FREE_ROUTER } from './ai.js';
 
 const DAY = 864e5;
-const $ = (sel, el = document) => el.querySelector(sel);
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-
-// ---------- Icons ----------
-const I = {
-  today: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
-  calendar: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
-  messages: '<svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.6A8 8 0 1 1 21 12Z"/></svg>',
-  family: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17.5" cy="9.5" r="2.5"/><path d="M16.5 14.2A5 5 0 0 1 21.5 19"/></svg>',
-  clock: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
-  bell: '<svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 1 1 12 0v5l2 2H4l2-2ZM10 21h4"/></svg>',
-  reply: '<svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 6 6v5"/></svg>',
-  car: '<svg viewBox="0 0 24 24"><path d="M5 17h14M5 17v2M19 17v2M3 13l2-6h14l2 6v4H3v-4ZM3 13h18"/><circle cx="7.5" cy="15" r=".6"/><circle cx="16.5" cy="15" r=".6"/></svg>',
-  speak: '<svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4V5ZM15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>',
-  mail: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>',
-  text: '<svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h7"/></svg>',
-  mic: '<svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Z"/><path d="M19 11a7 7 0 0 1-14 0M12 18v3"/></svg>',
-  left: '<svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg>',
-  right: '<svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>',
-  check: '<svg viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg>',
-  plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
-  share: '<svg viewBox="0 0 24 24"><path d="M12 3v12M8 7l4-4 4 4M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>',
-};
 
 const TABS = [
   { id: 'today', label: 'Today' },
   { id: 'calendar', label: 'Calendar' },
   { id: 'messages', label: 'Messages' },
+  { id: 'ask', label: 'Ask' },
   { id: 'family', label: 'Family' },
 ];
+const PAGES = ['settings', 'memory'];
 
 const ui = {
   tab: 'today',
@@ -45,19 +28,23 @@ const ui = {
   calWeekStart: null,
   calDay: null,
   msgTab: 'to',
-  undo: null,
+  memFilter: 'all',
+  askBusy: false,
+  aiRundown: null, // { key, text }
+  aiRundownBusy: false,
 };
+
+let backend = null;
+
+function snapshot() {
+  markUndo(store.snapshot());
+}
+
+const isDemo = () => !!backend?.isDemo;
 
 // ---------- Small helpers ----------
 function me() {
   return store.person(store.state.meId);
-}
-
-function avatar(id, size = '') {
-  if (id === 'all') return `<span class="avatar all ${size}" title="Everyone"></span>`;
-  const p = store.person(id);
-  if (!p) return '';
-  return `<span class="avatar ${size}" style="--c:${p.colour}" title="${esc(p.name)}">${esc(p.name.charAt(0))}</span>`;
 }
 
 function eventColour(e) {
@@ -78,26 +65,39 @@ function addDays(ms, n) {
   return d.getTime();
 }
 
-function snapshot() {
-  ui.undo = JSON.stringify(store.state);
-}
-
 function waitingForMe() {
   return store.state.relays.filter((r) => r.to === store.state.meId && r.status === 'delivered');
 }
 
+
 // ---------- Rendering ----------
+const TITLES = { today: 'Today', calendar: 'Calendar', messages: 'Messages', ask: 'Ask Family OS', family: 'Family', settings: 'Settings', memory: 'Memory' };
+
 function render() {
-  if (!store.state.meId) return;
+  if (!store.state?.meId) return;
   renderNav();
-  const titles = { today: 'Today', calendar: 'Calendar', messages: 'Messages', family: 'Family' };
-  $('#pageTitle').textContent = titles[ui.tab];
-  $('#pageSub').textContent = ui.tab === 'today' ? fmtDate(now()) : ui.tab === 'family' ? 'People, settings and this prototype' : '';
+  $('#pageTitle').textContent = TITLES[ui.tab];
+  const subs = {
+    today: fmtDate(now()),
+    ask: aiModeLabel(),
+    family: store.state.family?.name || '',
+    settings: 'Your account, preferences and this phone',
+    memory: 'Things Family OS remembers',
+  };
+  $('#pageSub').textContent = subs[ui.tab] || '';
+  document.body.dataset.tab = ui.tab;
+  $('#composerInput').placeholder = ui.tab === 'ask' ? 'Ask Family OS anything…' : 'Tell Family OS…';
   const view = $('#view');
-  if (ui.tab === 'today') view.innerHTML = renderToday();
-  if (ui.tab === 'calendar') view.innerHTML = renderCalendar();
-  if (ui.tab === 'messages') view.innerHTML = renderMessages();
-  if (ui.tab === 'family') view.innerHTML = renderFamily();
+  const screens = { today: renderToday, calendar: renderCalendar, messages: renderMessages, ask: renderAsk, family: renderFamily, settings: renderSettings, memory: renderMemory };
+  view.innerHTML = viewAsBanner() + screens[ui.tab]();
+  if (ui.tab === 'ask') requestAnimationFrame(() => window.scrollTo(0, document.body.scrollHeight));
+  if (ui.tab === 'today') maybeAutoRundown();
+}
+
+function viewAsBanner() {
+  const s = store.state;
+  if (s.meId === s.myPersonId) return '';
+  return `<div class="banner">Viewing as <b>${esc(nameOf(s.meId))}</b> (demo only). <button class="link" data-action="pick-person" data-id="${esc(s.myPersonId)}">Back to me</button></div>`;
 }
 
 function renderNav() {
@@ -108,10 +108,12 @@ function renderNav() {
       ${t.id === 'messages' && count ? `<span class="badge">${count}</span>` : ''}
     </a>`).join('');
   $('#tabbar').innerHTML = html;
-  $('#sideNav').innerHTML = html;
+  $('#sideNav').innerHTML = html + `
+    <a class="tab" href="#memory" ${ui.tab === 'memory' ? 'aria-current="page"' : ''}>${I.memory}<span>Memory</span></a>
+    <a class="tab" href="#settings" ${ui.tab === 'settings' ? 'aria-current="page"' : ''}>${I.settings}<span>Settings</span></a>`;
   const p = me();
   $('#topMe').innerHTML = avatar(p.id);
-  $('#sideMe').innerHTML = `${avatar(p.id)}<span>${esc(p.name)}<small>Switch person</small></span>`;
+  $('#sideMe').innerHTML = `${avatar(p.id)}<span>${esc(p.name)}<small>${esc(store.state.user?.email || '')}</small></span>`;
 }
 
 function nudgeHTML(n) {
@@ -131,6 +133,7 @@ function renderToday() {
   const t = now();
   const id = store.state.meId;
   const rd = rundownFor(id, t);
+  const aiText = ui.aiRundown?.key === rundownKey() ? ui.aiRundown.text : '';
   const nudges = nudgesFor(id, t);
   const forMe = waitingForMe().filter((r) => r.kind !== 'remind');
   const todays = eventsFor(id, startOfDay(t), startOfDay(t) + DAY);
@@ -141,9 +144,10 @@ function renderToday() {
       <article class="card rundown">
         <div class="eyebrow">Your rundown</div>
         <h2>${esc(rd.greeting)}</h2>
-        ${rd.lines.map((l) => `<p>${esc(l)}</p>`).join('')}
+        ${aiText ? `<p>${esc(aiText)}</p>` : rd.lines.map((l) => `<p>${esc(l)}</p>`).join('')}
         <div class="row">
           <button class="btn sm" data-action="speak">${I.speak}Read it to me</button>
+          ${aiMode() !== 'demo' ? `<button class="btn sm" data-action="ai-rundown" ${ui.aiRundownBusy ? 'disabled' : ''}>${I.ask}${ui.aiRundownBusy ? 'Writing…' : aiText ? 'Rewrite' : 'Write it with AI'}</button>` : ''}
         </div>
       </article>
 
@@ -160,7 +164,7 @@ function renderToday() {
       <div class="nudges">
         ${nudges.length ? nudges.slice(0, 8).map(nudgeHTML).join('') : '<div class="card empty">All clear. Nothing needs you right now.</div>'}
       </div>
-      <p class="hint">Just type or say things in the box below, for example <code>Harry dentist Thursday 3pm</code>, <code>ask Mum about my black tie</code> or <code>remind Harry to take the bins out tonight</code>.</p>
+      <p class="hint">Just type or say things in the box below, for example <code>Monty swimming Saturday 10am</code>, <code>ask Mum about my black tie</code>, <code>remind Harry to take the bins out tonight</code> or ask a question like <code>what’s on tomorrow?</code></p>
     </div>
   </div>`;
 }
@@ -318,24 +322,181 @@ function isStandalone() {
   return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
 }
 
-function renderFamily() {
-  const p = me();
-  const offset = store.state.settings.clockOffset || 0;
-  const notif = 'Notification' in window ? Notification.permission : 'unsupported';
+
+// ---------- Ask (the assistant) ----------
+const SUGGESTIONS = [
+  'What’s on tomorrow?',
+  'What’s everyone doing this weekend?',
+  'When is Harry’s dentist?',
+  'Remember that Monty’s school shoes are size 13',
+  'Ask Mum if I can borrow the car on Friday',
+];
+
+function renderAsk() {
+  const chat = store.state.chat;
+  const mode = aiMode();
+  const intro = `<div class="card ask-intro">
+      <div class="eyebrow">${I.ask} Your family assistant</div>
+      <p>Ask about anyone’s plans, add things, pass messages on, or tell me things to remember. I can see the family calendar, messages and memory.</p>
+      ${mode === 'demo' ? `<p class="hint" style="margin:0">Running on simple built-in rules for now. <a class="link" href="#settings">Switch on real AI</a></p>` : ''}
+    </div>`;
+  const bubbles = chat.slice(-60).map((m) => `
+    <div class="bubble ${m.role}">
+      <div class="bubble-text">${esc(m.text).replace(/\n/g, '<br>')}</div>
+      ${m.actions?.length ? `<ul class="did">${m.actions.map((a) => `<li>${I.check}<span>${esc(a)}</span></li>`).join('')}</ul>` : ''}
+      <time>${esc(fmtAgo(m.at))}</time>
+    </div>`).join('');
   return `
-    <div class="section"><h2>You</h2></div>
-    <div class="card list">
-      <button class="list-item" data-action="switch-person">${avatar(p.id)}<span class="tx"><b>${esc(p.name)}</b><span>This phone is set up for ${esc(p.name)}. Tap to switch person.</span></span><span class="chev">${I.right}</span></button>
+    ${intro}
+    <div class="chat">${bubbles}
+      ${ui.askBusy ? '<div class="bubble assistant thinking"><span></span><span></span><span></span></div>' : ''}
+    </div>
+    ${chat.length && !ui.askBusy ? '' : `<div class="chips wrap">${SUGGESTIONS.map((s) => `<button class="chip" data-action="ask-suggest" data-text="${esc(s)}">${esc(s)}</button>`).join('')}</div>`}
+    ${chat.length ? '<div class="row" style="margin-top:6px"><button class="btn sm ghost" data-action="clear-chat">Clear this conversation</button></div>' : ''}`;
+}
+
+async function runAsk(text) {
+  if (ui.askBusy) return;
+  ui.askBusy = true;
+  if (location.hash !== '#ask') location.hash = '#ask';
+  else render();
+  try {
+    const { reply, undo } = await ask(text);
+    if (undo) {
+      markUndo(undo);
+      toast('Done', reply.actions.join(' · '), { undo: true });
+    }
+  } catch (e) {
+    toast('Something went wrong', e.message);
+  }
+  ui.askBusy = false;
+  render();
+}
+
+// ---------- Memory ----------
+function renderMemory() {
+  const s = store.state;
+  const f = ui.memFilter;
+  const list = s.memories.filter((m) => f === 'all' || m.about === f).sort((a, b) => b.created - a.created);
+  const chips = `<div class="chips">
+    <button class="chip" data-action="mem-filter" data-id="all" aria-pressed="${f === 'all'}">${avatar('all', 'sm')}Everything</button>
+    ${s.people.map((p) => `<button class="chip" data-action="mem-filter" data-id="${p.id}" aria-pressed="${f === p.id}">${avatar(p.id, 'sm')}${esc(p.name)}</button>`).join('')}
+  </div>`;
+  return `
+    <p class="hint" style="margin-top:0">Family OS uses these to give better answers and nudges: sizes, routines, allergies, where things live. Shared ones help the whole family. Private ones are only ever shown to you.</p>
+    <form class="card mem-add" data-form="memory">
+      <div class="field"><label for="memText">Something to remember</label>
+        <textarea id="memText" name="text" rows="2" placeholder="e.g. Monty’s swimming kit is in the blue bag by the back door" required></textarea></div>
+      <div class="row">
+        <label class="sr-only" for="memAbout">About</label>
+        <select id="memAbout" name="about">
+          <option value="all">About the family</option>
+          ${s.people.map((p) => `<option value="${p.id}" ${f === p.id ? 'selected' : ''}>About ${esc(p.name)}</option>`).join('')}
+        </select>
+        <label class="check inline"><input type="checkbox" name="private"> ${I.lock} Just for me</label>
+        <button class="btn primary sm" type="submit">Save</button>
+      </div>
+    </form>
+    ${chips}
+    <div class="mem-list">
+      ${list.length ? list.map((m) => `
+        <article class="card mem">
+          <div class="who">${avatar(m.about, 'sm')}<b>${m.about === 'all' ? 'Family' : esc(nameOf(m.about))}</b>
+            ${m.private ? `<span class="pill">${I.lock}Private</span>` : ''}
+            ${m.source === 'ai' ? '<span class="pill">From a chat</span>' : ''}
+            <time>${esc(fmtAgo(m.created))}${m.ownerPerson ? ` · ${esc(nameOf(m.ownerPerson))}` : ''}</time></div>
+          <p>${esc(m.text)}</p>
+          <div class="row end"><button class="icon-btn" data-action="mem-delete" data-id="${m.id}" aria-label="Forget this">${I.trash}</button></div>
+        </article>`).join('') : '<div class="card empty">Nothing saved yet. Add something above, or tell the assistant “remember that…”.</div>'}
+    </div>`;
+}
+
+// ---------- Family ----------
+function renderFamily() {
+  const s = store.state;
+  return `
+    <div class="section"><h2>${esc(s.family.name)}</h2><button class="link" data-action="edit-family-name">Rename</button></div>
+    <div class="card invite">
+      <div><div class="eyebrow">Invite code</div><div class="code">${esc(s.family.inviteCode || '')}</div>
+      <p class="hint" style="margin:4px 0 0">${isDemo() ? 'In demo mode this only works in this browser. Once online, family members sign up and type this code to join.' : 'Send this to family members. They create an account, then type it to join.'}</p></div>
+      <div class="row"><button class="btn sm" data-action="copy-invite">${I.copy}Copy</button><button class="btn sm ghost" data-action="new-invite">New code</button></div>
     </div>
 
     <div class="section"><h2>The family</h2><button class="link" data-action="add-person">Add someone</button></div>
     <div class="card list">
-      ${store.state.people.map((x) => `
+      ${s.people.map((x) => `
         <button class="list-item" data-action="edit-person" data-id="${x.id}">${avatar(x.id)}
-          <span class="tx"><b>${esc(x.name)}</b><span>Good times to reach: ${esc(timesText(x))}</span></span><span class="chev">${I.right}</span>
+          <span class="tx"><b>${esc(x.name)}${x.id === s.myPersonId ? ' (you)' : ''}</b><span>${x.userId ? 'Has an account' : 'No account yet'} · Good times: ${esc(timesText(x))}</span></span><span class="chev">${I.right}</span>
         </button>`).join('')}
     </div>
     <p class="hint">“Good times” are when Family OS is allowed to bring up messages and reminders, so it never interrupts at a bad moment. It also skips anything in that person’s calendar.</p>
+
+    <a class="card list-item link-card" href="#memory">${I.memory}<span class="tx"><b>Memory</b><span>${s.memories.length} things Family OS remembers about the family</span></span><span class="chev">${I.right}</span></a>
+    <a class="card list-item link-card" href="#settings">${I.settings}<span class="tx"><b>Settings</b><span>Account, preferences, AI and this phone</span></span><span class="chev">${I.right}</span></a>`;
+}
+
+// ---------- Settings ----------
+function toggle(pref, label, sub) {
+  const on = !!store.state.prefs[pref];
+  return `<label class="list-item switch-row"><span class="tx"><b>${label}</b><span>${sub}</span></span>
+    <input type="checkbox" class="switch" data-pref="${pref}" ${on ? 'checked' : ''}></label>`;
+}
+
+function renderSettings() {
+  const s = store.state;
+  const u = s.user || {};
+  const p = store.person(s.myPersonId);
+  const prefs = s.prefs;
+  const mode = aiMode();
+  const notif = 'Notification' in window ? Notification.permission : 'unsupported';
+  const offset = s.device.clockOffset || 0;
+  const provider = { google: 'Google', email: 'Email and password', guest: 'Guest (demo)' }[u.provider] || u.provider;
+  const hours = [5, 6, 7, 8, 9];
+
+  return `
+    <div class="section"><h2>Account</h2></div>
+    <div class="card list">
+      <div class="list-item profile">${avatar(p.id, 'lg')}<span class="tx"><b>${esc(u.name || p.name)}</b><span>${esc(u.email || '')}</span><span>Signed in with ${esc(provider)}</span></span></div>
+      <button class="list-item" data-action="edit-account">${I.user}<span class="tx"><b>Your name</b><span>${esc(u.name || 'Not set')}</span></span><span class="chev">${I.right}</span></button>
+      ${u.provider === 'email' ? `<button class="list-item" data-action="change-password">${I.lock}<span class="tx"><b>Change password</b><span>At least 8 characters</span></span><span class="chev">${I.right}</span></button>` : ''}
+      <button class="list-item" data-action="sign-out">${I.out}<span class="tx"><b>Sign out</b><span>Your data stays saved</span></span></button>
+    </div>
+
+    <div class="section"><h2>Your profile in the family</h2></div>
+    <div class="card list">
+      <button class="list-item" data-action="edit-person" data-id="${p.id}">${avatar(p.id)}<span class="tx"><b>${esc(p.name)}</b><span>${p.role === 'parent' ? 'Parent' : 'Son, daughter or someone else'} · Good times: ${esc(timesText(p))}</span></span><span class="chev">${I.right}</span></button>
+      <a class="list-item" href="#memory">${I.memory}<span class="tx"><b>Your memory</b><span>${s.memories.filter((m) => m.about === p.id || (m.private && m.ownerPerson === p.id)).length} things saved about or for you</span></span><span class="chev">${I.right}</span></a>
+    </div>
+
+    <div class="section"><h2>Preferences</h2></div>
+    <div class="card list">
+      <label class="list-item"><span class="tx"><b>Morning rundown</b><span>When your day’s summary is ready</span></span>
+        <select data-pref="rundownHour">${hours.map((h) => `<option value="${h}" ${+prefs.rundownHour === h ? 'selected' : ''}>${h}am</option>`).join('')}</select></label>
+      <label class="list-item"><span class="tx"><b>Appearance</b><span>Light, dark or match the phone</span></span>
+        <select data-pref="theme">${[['system', 'Match phone'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => `<option value="${v}" ${prefs.theme === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      ${toggle('composerAI', 'Send questions to the assistant', 'Typing “what’s on tomorrow?” in the box opens Ask')}
+      ${toggle('aiRundown', 'AI-written rundown', mode === 'demo' ? 'Needs AI switched on below' : 'A warmer morning summary, written by the AI each day')}
+    </div>
+
+    <div class="section"><h2>AI assistant</h2></div>
+    <div class="card note">
+      <p style="margin-top:0"><b>${esc(aiModeLabel(mode))}.</b></p>
+      ${mode === 'server' ? `<p>Uses free models through OpenRouter. Your key is kept on the server, never in the app.</p>` : ''}
+      ${backend.isDemo ? `
+        <p>To try real AI now, paste an <b>OpenRouter key</b>. It’s saved on this device only and sent only to OpenRouter. Family OS only uses <b>free models</b>, so this costs nothing. See the setup guide for how to get one.</p>
+        <form data-form="key" class="row">
+          <label class="sr-only" for="orKey">OpenRouter key</label>
+          <input id="orKey" name="key" type="password" autocomplete="off" placeholder="${ownKey.get() ? 'Key saved on this device' : 'sk-or-v1-…'}" style="flex:1;min-width:180px">
+          <button class="btn sm primary" type="submit">Save key</button>
+          ${ownKey.get() ? '<button class="btn sm ghost" type="button" data-action="remove-key">Remove</button>' : ''}
+        </form>` : ''}
+      <form data-form="model" class="row" style="margin-top:10px">
+        <label for="aiModel" style="flex-basis:100%;font-size:14px;color:var(--muted)">Model (free ones only, ending in <code>:free</code>)</label>
+        <input id="aiModel" name="model" value="${esc(prefs.aiModel || '')}" placeholder="${FREE_ROUTER} (picks a free model for you)" style="flex:1;min-width:180px">
+        <button class="btn sm" type="submit">Save</button>
+      </form>
+      ${mode !== 'demo' ? '<div class="row" style="margin-top:10px"><button class="btn sm" data-action="test-ai">Test the AI</button></div>' : ''}
+    </div>
 
     <div class="section"><h2>On this phone</h2></div>
     <div class="card list">
@@ -352,9 +513,21 @@ function renderFamily() {
       </div>
     </div>
 
+    <div class="section"><h2>Connection</h2></div>
+    <div class="card note">
+      <p style="margin-top:0">${I.cloud} <b>${esc(backend.label)}.</b></p>
+      ${backend.isDemo
+        ? '<p>Each browser has its own copy, so the family can’t share yet. Switching on the online database (free) gives real accounts, Google sign-in and one shared calendar on every phone. The setup guide is in the project, in docs/SETUP.md.</p>'
+        : '<p>Changes save straight away and show up on everyone’s phone.</p>'}
+    </div>
+
+    ${backend.isDemo ? `
     <div class="section"><h2>Try it out</h2></div>
     <div class="card note">
-      <b>Pretend it’s a different time.</b> Jump the clock forward to watch messages arrive at good moments, reminders get chased and the morning rundown change.
+      <b>See it as someone else.</b> Look at Family OS as Mum, Harry or Monty to watch messages arrive.
+      <div class="row" style="margin-top:12px"><button class="btn sm" data-action="view-as">View as…</button></div>
+      <hr>
+      <b>Pretend it’s a different time.</b> Jump the clock forward to watch messages arrive at good moments, reminders get chased and the rundown change.
       <div class="row" style="margin-top:12px">
         <button class="btn sm" data-action="clock" data-n="1">+1 hour</button>
         <button class="btn sm" data-action="clock" data-n="3">+3 hours</button>
@@ -362,52 +535,65 @@ function renderFamily() {
         ${offset ? '<button class="btn sm ghost" data-action="clock" data-n="reset">Back to real time</button>' : ''}
       </div>
       ${offset ? `<p style="margin:10px 0 0">Pretend time: <b>${fmtDay(now(), Date.now(), { long: true })}, ${fmtTime(now())}</b></p>` : ''}
-    </div>
+    </div>` : ''}
 
-    <div class="section"><h2>About this prototype</h2></div>
-    <div class="card note">
-      <ul class="steps">
-        <li><b>Everything stays on this device.</b> Nothing is sent anywhere yet, so each phone has its own copy. Sharing between phones is the next step.</li>
-        <li><b>The family here is demo data.</b> Change the names and good times above, or reset below.</li>
-        <li><b>The “brain” is simple rules for now</b>, not a paid AI. It understands short texts, dates and times, and pasted emails.</li>
-      </ul>
-      <div class="row" style="margin-top:12px"><button class="btn sm danger" data-action="reset">Reset demo data</button></div>
-    </div>`;
+    <div class="section"><h2>Your data</h2></div>
+    <div class="card list">
+      <button class="list-item" data-action="export">${I.share}<span class="tx"><b>Download a copy</b><span>Everything you can see, as a file</span></span></button>
+      ${backend.isDemo ? `<button class="list-item" data-action="reset">${I.today}<span class="tx"><b>Reset demo data</b><span>Back to the made-up week</span></span></button>` : ''}
+      <button class="list-item" data-action="leave-family">${I.out}<span class="tx"><b>Leave ${esc(s.family.name)}</b><span>You can rejoin with the invite code</span></span></button>
+      <button class="list-item danger-text" data-action="delete-account">${I.trash}<span class="tx"><b>Delete my account</b><span>Removes your login, private memories and chats</span></span></button>
+    </div>
+    <p class="hint center">Family OS ${backend.isDemo ? 'demo' : ''} · made for the family</p>`;
+}
+
+// ---------- Morning rundown by AI ----------
+function rundownKey() {
+  return `${store.state.meId}-${startOfDay(now())}`;
+}
+
+async function makeAiRundown() {
+  if (ui.aiRundownBusy || aiMode() === 'demo') return;
+  ui.aiRundownBusy = true;
+  render();
+  try {
+    const rd = rundownFor(store.state.meId, now());
+    const text = await aiRundown(store.state.meId, rd.lines);
+    if (text) ui.aiRundown = { key: rundownKey(), text };
+  } catch (e) {
+    toast('Couldn’t write it with AI', e.message);
+  }
+  ui.aiRundownBusy = false;
+  render();
+}
+
+function maybeAutoRundown() {
+  if (!store.state.prefs.aiRundown || aiMode() === 'demo' || ui.aiRundownBusy) return;
+  if (ui.aiRundown?.key === rundownKey() || ui.aiRundownTried === rundownKey()) return;
+  ui.aiRundownTried = rundownKey();
+  setTimeout(makeAiRundown, 50);
+}
+
+// ---------- Small sheets ----------
+function pickPersonSheet() {
+  openSheet(`
+    <h2>View as someone else</h2>
+    <p class="sub">Demo only: see Family OS as another person in the family.</p>
+    <div class="people-pick">
+      ${store.state.people.map((p) => `<button data-action="pick-person" data-id="${p.id}" aria-pressed="${store.state.meId === p.id}">${avatar(p.id, 'lg')}${esc(p.name)}</button>`).join('')}
+    </div>`);
+}
+
+function textSheet({ title, sub = '', form, label, value = '', type = 'text', button = 'Save' }) {
+  openSheet(`
+    <h2>${esc(title)}</h2>${sub ? `<p class="sub">${esc(sub)}</p>` : ''}
+    <form data-form="${form}">
+      <div class="field"><label for="tsInput">${esc(label)}</label><input id="tsInput" name="value" type="${type}" value="${esc(value)}" required ${type === 'password' ? 'minlength="8" autocomplete="new-password"' : ''}></div>
+      <div class="row end"><button type="button" class="btn ghost" data-action="close">Cancel</button><button class="btn primary" type="submit">${esc(button)}</button></div>
+    </form>`);
 }
 
 // ---------- Sheets (pop-up panels) ----------
-function openSheet(html, { locked = false } = {}) {
-  const sheet = $('#sheet');
-  sheet.innerHTML = `<div class="grab"></div>${html}`;
-  sheet.hidden = false;
-  $('#scrim').hidden = false;
-  $('#scrim').dataset.locked = locked ? '1' : '';
-  const first = sheet.querySelector('input, textarea, button');
-  if (first && window.matchMedia('(min-width: 700px)').matches) first.focus();
-}
-
-function closeSheet() {
-  if ($('#scrim').dataset.locked) return;
-  $('#sheet').hidden = true;
-  $('#scrim').hidden = true;
-}
-
-function forceCloseSheet() {
-  $('#scrim').dataset.locked = '';
-  closeSheet();
-}
-
-function pickPersonSheet(first = false) {
-  openSheet(`
-    <h2>${first ? 'Who’s using this phone?' : 'Switch person'}</h2>
-    <p class="sub">${first ? 'Family OS shows each person their own day, messages and nudges.' : 'See Family OS as someone else in the family.'}</p>
-    <div class="people-pick">
-      ${store.state.people.map((p) => `<button data-action="pick-person" data-id="${p.id}" aria-pressed="${store.state.meId === p.id}">${avatar(p.id, 'lg')}${esc(p.name)}</button>`).join('')}
-    </div>
-    ${first ? '<p class="hint">This is a prototype filled with a made-up week, so there’s something to look at. You can change everything in Family.</p>' : ''}
-  `, { locked: first });
-}
-
 function eventSheet(id) {
   const e = store.state.events.find((x) => x.id === id);
   if (!e) return;
@@ -491,6 +677,9 @@ function personSheet(id) {
     <p class="sub">${isNew ? 'Add a family member.' : 'Name, colour and good times to reach them.'}</p>
     <form data-form="person" data-id="${p.id}">
       <div class="field"><label for="pName">Name</label><input id="pName" name="name" value="${esc(p.name)}" required autocomplete="off"></div>
+      <div class="field"><label for="pNote">About them</label><input id="pNote" name="note" value="${esc(p.note || '')}" placeholder="e.g. Youngest, at primary school" autocomplete="off">
+        <p class="hint" style="margin:0">Helps the assistant understand the family.</p></div>
+      <div class="field"><label for="pBday">Birthday</label><input id="pBday" name="birthday" type="date" value="${esc(p.birthday || '')}"></div>
       <div class="field"><label>Colour</label>
         <div class="swatches">${PERSON_COLOURS.map((c) => `<button type="button" data-action="swatch" data-c="${c}" style="--c:${c}" aria-pressed="${p.colour === c}" aria-label="Colour"></button>`).join('')}</div>
         <input type="hidden" name="colour" value="${p.colour}">
@@ -520,15 +709,6 @@ function timeRow(a = '19:00', b = '21:00') {
   return `<div class="row"><input type="time" name="ts" value="${a}" aria-label="From"><span>to</span><input type="time" name="te" value="${b}" aria-label="Until"><button type="button" class="icon-btn" data-action="remove-time" aria-label="Remove">×</button></div>`;
 }
 
-// ---------- Toast ----------
-let toastTimer;
-function toast(main, sub = '', { undo = false } = {}) {
-  const el = $('#toast');
-  el.innerHTML = `<span class="tx">${esc(main)}${sub ? `<small>${esc(sub)}</small>` : ''}</span>${undo ? '<button data-action="undo">Undo</button>' : ''}`;
-  el.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.hidden = true; }, undo ? 6000 : 3500);
-}
 
 // ---------- The text box ----------
 function handleInput(text, source = 'text') {
@@ -536,6 +716,16 @@ function handleInput(text, source = 'text') {
   const ctx = { people: store.state.people, meId: store.state.meId, now: t };
   const r = interpret(text, ctx);
   snapshot();
+
+  // Questions and "remember that..." go to the assistant; everything the
+  // simple rules understand (events, messages, to-dos) is handled instantly.
+  const question = /\?\s*$/.test(text) || /^(what|when|who|where|whats|what’s|what's|is|are|does|do|has|have|am|how|any|should)\b/i.test(text.trim());
+  const memory = /^(please\s+)?(remember|note)\s+that\b/i.test(text.trim());
+  const relayed = r.type === 'relay' && !r.self;
+  if (store.state.prefs.composerAI !== false && !relayed && (question || memory)) {
+    runAsk(text);
+    return true;
+  }
 
   if (r.type === 'event') {
     const dupe = store.state.events.find((e) => e.start === r.start && e.title.toLowerCase() === r.title.toLowerCase());
@@ -571,9 +761,11 @@ function handleInput(text, source = 'text') {
     return true;
   }
 
+  if (store.state.prefs.composerAI !== false) { runAsk(text); return true; }
   toast('I didn’t catch that', 'Try something like “Harry dentist Thursday 3pm” or “ask Mum about my black tie”.');
   return false;
 }
+
 
 const PLACEHOLDERS = [
   'Tell Family OS…',
@@ -598,6 +790,11 @@ function setupComposer() {
     ev.preventDefault();
     const text = input.value.trim();
     if (!text) return;
+    if (ui.tab === 'ask') {
+      input.value = '';
+      runAsk(text);
+      return;
+    }
     if (handleInput(text, form.dataset.source || 'text')) {
       input.value = '';
       form.dataset.source = '';
@@ -643,7 +840,8 @@ function speakRundown() {
   if (!('speechSynthesis' in window)) { toast('Your browser can’t read aloud'); return; }
   if (speechSynthesis.speaking) { speechSynthesis.cancel(); return; }
   const rd = rundownFor(store.state.meId, now());
-  const u = new SpeechSynthesisUtterance([rd.greeting, ...rd.lines].join(' '));
+  const aiText = ui.aiRundown?.key === rundownKey() ? ui.aiRundown.text : '';
+  const u = new SpeechSynthesisUtterance([rd.greeting, ...(aiText ? [aiText] : rd.lines)].join(' '));
   u.lang = 'en-GB';
   const voice = speechSynthesis.getVoices().find((v) => v.lang === 'en-GB');
   if (voice) u.voice = voice;
@@ -681,6 +879,7 @@ async function notifyNew() {
   store.save();
 }
 
+
 // ---------- Clicks ----------
 function onClick(ev) {
   const el = ev.target.closest('[data-action]');
@@ -690,11 +889,15 @@ function onClick(ev) {
   const relay = id ? store.state.relays.find((r) => r.id === id) : null;
 
   switch (a) {
-    case 'switch-person': pickPersonSheet(false); break;
-    case 'pick-person':
-      store.state.meId = id; store.save(); forceCloseSheet(); tick(); render();
-      toast(`Hi ${nameOf(id)}`, 'This is your view of Family OS.');
+    case 'view-as': pickPersonSheet(); break;
+    case 'pick-person': {
+      const s = store.state;
+      s.meId = id;
+      s.device.viewAs = id === s.myPersonId ? null : id;
+      store.save(); forceCloseSheet(); tick(); ui.aiRundown = null; render();
+      toast(id === s.myPersonId ? 'Back to your own view' : `Viewing as ${nameOf(id)}`, id === s.myPersonId ? '' : 'Demo only. Settings has the way back.');
       break;
+    }
     case 'close': closeSheet(); break;
     case 'speak': speakRundown(); break;
 
@@ -776,7 +979,8 @@ function onClick(ev) {
     case 'add-time': $('#timesList').insertAdjacentHTML('beforeend', timeRow()); break;
     case 'remove-time': el.parentElement.remove(); break;
     case 'delete-person': {
-      if (store.state.people.length <= 1) { toast('Family OS needs at least one person'); break; }
+      if (id === store.state.myPersonId) { toast('That’s you', 'To leave the family, use Settings.'); break; }
+      if (store.person(id)?.userId) { toast(`${nameOf(id)} has an account`, 'They need to leave the family themselves first.'); break; }
       if (!confirm(`Remove ${nameOf(id)} from Family OS? Their messages will go too.`)) break;
       snapshot();
       store.state.people = store.state.people.filter((p) => p.id !== id);
@@ -784,7 +988,7 @@ function onClick(ev) {
       store.state.events = store.state.events
         .map((e) => ({ ...e, people: e.people.filter((p) => p !== id) }))
         .filter((e) => e.people.length);
-      if (store.state.meId === id) store.state.meId = store.state.people[0].id;
+      if (store.state.meId === id) store.state.meId = store.state.myPersonId;
       store.save(); forceCloseSheet(); render(); toast('Removed', '', { undo: true });
       break;
     }
@@ -804,16 +1008,97 @@ function onClick(ev) {
       toast(n === 'reset' ? 'Back to real time' : `It’s now ${fmtDay(now(), Date.now(), { long: true })}, ${fmtTime(now())}`, n === 'reset' ? '' : 'Have a look at Today and Messages.');
       break;
     }
-    case 'reset':
-      if (!confirm('Reset everything back to the demo family and demo week?')) break;
-      store.reset(Date.now()); tick(); render(); toast('Demo data reset');
+    case 'reset': {
+      if (!backend.isDemo) break;
+      if (!confirm('Reset everything back to the demo family and demo week? Your account stays.')) break;
+      const s = store.state;
+      const d = demoData(Date.now());
+      const mine = store.person(s.myPersonId);
+      if (!d.people.some((p) => p.id === mine.id)) d.people.push(mine);
+      d.people.forEach((p) => { p.userId = p.id === mine.id ? s.user.id : null; });
+      Object.assign(s, d, { chat: [] });
+      s.meId = s.myPersonId; s.device.viewAs = null; s.device.clockOffset = 0;
+      store.save(); tick(); render(); toast('Demo data reset');
       break;
-    case 'undo':
-      if (ui.undo) {
-        store.state = JSON.parse(ui.undo); ui.undo = null; store.save(); render();
-        $('#toast').hidden = true;
-      }
+    }
+    case 'undo': {
+      const snap = takeUndo();
+      if (snap) { store.restore(snap); tick(); render(); $('#toast').hidden = true; }
       break;
+    }
+
+    // ----- Ask -----
+    case 'ask-suggest': runAsk(el.dataset.text); break;
+    case 'clear-chat':
+      if (!confirm('Clear your conversation with the assistant? Anything it added or remembered stays.')) break;
+      store.state.chat = [];
+      backend.clearChat?.();
+      store.save(); render();
+      break;
+    case 'ai-rundown': makeAiRundown(); break;
+
+    // ----- Memory -----
+    case 'mem-filter': ui.memFilter = id; render(); break;
+    case 'mem-delete':
+      snapshot();
+      store.state.memories = store.state.memories.filter((m) => m.id !== id);
+      store.save(); render(); toast('Forgotten', '', { undo: true });
+      break;
+
+    // ----- Family -----
+    case 'edit-family-name':
+      textSheet({ title: 'Rename the family', form: 'family-name', label: 'Family name', value: store.state.family.name });
+      break;
+    case 'copy-invite': {
+      const code = store.state.family.inviteCode;
+      const text = `Join our family on Family OS: ${location.origin + location.pathname} and use the code ${code}`;
+      if (navigator.share) navigator.share({ title: 'Family OS', text }).catch(() => {});
+      else navigator.clipboard?.writeText(text).then(() => toast('Copied', code)).catch(() => toast('Your invite code', code));
+      break;
+    }
+    case 'new-invite':
+      if (!confirm('Make a new code? The old one will stop working.')) break;
+      backend.newInviteCode().then((code) => { store.state.family.inviteCode = code; render(); toast('New invite code', code); })
+        .catch((e) => toast('Couldn’t make a new code', e.message));
+      break;
+
+    // ----- Settings and account -----
+    case 'edit-account':
+      textSheet({ title: 'Your name', form: 'account', label: 'Name', value: store.state.user?.name || me().name });
+      break;
+    case 'change-password':
+      textSheet({ title: 'Change password', sub: 'At least 8 characters.', form: 'password', label: 'New password', type: 'password', button: 'Change it' });
+      break;
+    case 'sign-out':
+      backend.signOut().then(() => location.reload());
+      break;
+    case 'leave-family':
+      if (!confirm(`Leave ${store.state.family.name}? You can join again with the invite code.`)) break;
+      backend.leaveFamily().then(() => location.reload());
+      break;
+    case 'delete-account':
+      if (!confirm('Delete your account for good? Your login, private memories and assistant chats are removed. Shared family things stay.')) break;
+      if (prompt('Type DELETE to confirm') !== 'DELETE') break;
+      backend.deleteAccount().then(() => location.reload()).catch((e) => toast('Couldn’t delete the account', e.message));
+      break;
+    case 'remove-key':
+      ownKey.set('');
+      render(); toast('Key removed from this device');
+      break;
+    case 'test-ai':
+      toast('Testing…');
+      testAI().then((r) => toast('The AI is working', `It said: “${r}”`)).catch((e) => toast('The AI didn’t answer', e.message));
+      break;
+    case 'export': {
+      const s = store.state;
+      const data = { exported: new Date().toISOString(), family: s.family, people: s.people, events: s.events, relays: s.relays, memories: s.memories, chat: s.chat };
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+      a.download = `family-os-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      break;
+    }
   }
 }
 
@@ -845,47 +1130,142 @@ function onSubmit(ev) {
     snapshot();
     if (form.dataset.id) {
       const p = store.person(form.dataset.id);
-      Object.assign(p, { name, colour: form.colour.value, role: form.role.value, goodTimes });
+      Object.assign(p, { name, colour: form.colour.value, role: form.role.value, goodTimes, note: form.note.value.trim(), birthday: form.birthday.value });
     } else {
       const base = name.toLowerCase().replace(/[^a-z0-9]+/g, '') || 'person';
       let pid = base; let n = 2;
       while (store.person(pid)) pid = base + n++;
-      store.state.people.push({ id: pid, name, aliases: [], colour: form.colour.value, role: form.role.value, goodTimes });
+      store.state.people.push({ id: pid, name, aliases: [], colour: form.colour.value, role: form.role.value, goodTimes, note: form.note.value.trim(), birthday: form.birthday.value });
     }
     store.save(); forceCloseSheet(); render(); toast('Saved', '', { undo: true });
   }
+
+  onSubmitMore(form, kind);
+}
+
+function onSubmitMore(form, kind) {
+  const s = store.state;
+  if (kind === 'memory') {
+    const text = form.text.value.trim();
+    if (!text) return;
+    s.memories.push({ id: uid(), about: form.about.value, text, private: form.private.checked, ownerUser: s.user?.id, ownerPerson: s.myPersonId, source: 'user', created: now() });
+    store.save(); render();
+    toast(form.private.checked ? 'Saved, just for you' : 'Saved to the family memory');
+  }
+  if (kind === 'family-name') {
+    s.family.name = form.value.value.trim() || s.family.name;
+    store.save(); forceCloseSheet(); render(); toast('Renamed');
+  }
+  if (kind === 'account') {
+    const name = form.value.value.trim();
+    if (!name) return;
+    backend.updateAccount({ name }).then(() => { s.user.name = name; forceCloseSheet(); render(); toast('Saved'); })
+      .catch((e) => toast('Couldn’t save', e.message));
+  }
+  if (kind === 'password') {
+    backend.updatePassword(form.value.value).then(() => { forceCloseSheet(); toast('Password changed'); })
+      .catch((e) => toast('Couldn’t change it', e.message));
+  }
+  if (kind === 'key') {
+    const key = form.key.value.trim();
+    if (!key) return;
+    if (!/^sk-or-/.test(key)) { toast('That doesn’t look like an OpenRouter key', 'They start with sk-or-'); return; }
+    ownKey.set(key);
+    render();
+    toast('Key saved on this device', 'Testing it now…');
+    testAI().then(() => toast('The AI is working', 'Try the Ask tab.')).catch((e) => toast('The key was saved, but the AI didn’t answer', e.message));
+  }
+  if (kind === 'model') {
+    const m = form.model.value.trim();
+    if (m && m !== FREE_ROUTER && !m.endsWith(':free')) {
+      toast('Only free models', 'Pick one ending in :free, or leave it empty. Paid models cost money, so they need your OK first.');
+      return;
+    }
+    s.prefs.aiModel = m;
+    store.save(); render(); toast('Saved');
+  }
+}
+
+function onPrefChange(ev) {
+  const el = ev.target.closest('[data-pref]');
+  if (!el) return;
+  const key = el.dataset.pref;
+  const s = store.state;
+  s.prefs[key] = el.type === 'checkbox' ? el.checked : (key === 'rundownHour' ? +el.value : el.value);
+  if (key === 'theme') applyTheme(s.prefs.theme);
+  store.save();
+  if (key === 'aiRundown' && el.checked && aiMode() === 'demo') toast('AI isn’t on yet', 'Add an OpenRouter key below first.');
+  render();
 }
 
 // ---------- Start ----------
 function route() {
-  const h = location.hash.replace('#', '');
-  ui.tab = TABS.some((t) => t.id === h) ? h : 'today';
+  const h = location.hash.replace('#', '').split('&')[0];
+  ui.tab = TABS.some((t) => t.id === h) || PAGES.includes(h) ? h : 'today';
   render();
-  window.scrollTo(0, 0);
+  if (ui.tab !== 'ask') window.scrollTo(0, 0);
 }
 
-function start() {
-  store.load(Date.now());
-  tick();
+let booting = false;
+let running = false;
 
+async function boot() {
+  if (booting || running) return;
+  booting = true;
+  try {
+    const user = await backend.getUser();
+    if (!user) { showSignIn(backend, { onSignedIn: () => { booting = false; boot(); } }); return; }
+    showLoading();
+    const loaded = await backend.loadFamily();
+    const again = () => { booting = false; boot(); };
+    if (!loaded?.family) { showFamilySetup(backend, user, { onReady: again }); return; }
+    if (!loaded.personId || !loaded.people.some((p) => p.id === loaded.personId)) { showPickPerson(backend, loaded, { onReady: again }); return; }
+
+    store.setLoaded(loaded);
+    applyTheme(store.state.prefs.theme);
+    hideAuth();
+    running = true;
+    tick();
+    route();
+
+    backend.subscribe((fresh) => {
+      if (!fresh?.family) return;
+      store.applyRemote(fresh);
+      tick();
+      if (!$('#sheet').hidden || document.activeElement?.matches('input, textarea, select')) return;
+      render();
+    });
+
+    // Keep the world moving while the app is open.
+    setInterval(() => { if (tick()) render(); notifyNew(); }, 30e3);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && store.state?.meId) { tick(); render(); notifyNew(); }
+    });
+  } catch (e) {
+    console.error(e);
+    showLoading(`Something went wrong: ${e.message}. Try reloading.`);
+  } finally {
+    booting = false;
+  }
+}
+
+async function start() {
   document.addEventListener('click', onClick);
   document.addEventListener('submit', onSubmit);
+  document.addEventListener('change', onPrefChange);
   $('#scrim').addEventListener('click', closeSheet);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
-  window.addEventListener('hashchange', route);
+  window.addEventListener('hashchange', () => { if (running) route(); });
   setupComposer();
 
-  if (!store.state.meId || !store.person(store.state.meId)) {
-    store.state.meId = null;
-    pickPersonSheet(true);
-  }
-  route();
-
-  // Keep the world moving while the app is open.
-  setInterval(() => { if (tick()) render(); notifyNew(); }, 30e3);
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && store.state.meId) { tick(); render(); notifyNew(); }
+  showLoading('Opening Family OS…');
+  backend = await pickBackend();
+  store.init(backend);
+  backend.onAuthChange((event) => {
+    if (event === 'SIGNED_OUT' && running) location.reload();
+    else if (!running) boot();
   });
+  await boot();
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js').catch(() => {});
