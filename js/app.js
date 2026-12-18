@@ -10,6 +10,10 @@ import { $, esc, I, avatar, openSheet, closeSheet, forceCloseSheet, toast, markU
 import { pickBackend } from './backend/index.js';
 import { showSignIn, showFamilySetup, showPickPerson, showLoading, hideAuth } from './auth.js';
 import { ask, aiMode, aiModeLabel, ownKey, testAI, aiRundown, FREE_ROUTER } from './ai.js';
+import {
+  initHome, renderHome, renderKitchen, startKitchenClock, todayExtras, homeNudges, homeRundownLines,
+  parseHome, applyHome, homeClick, homeSubmit, weatherPlace,
+} from './home.js';
 
 const DAY = 864e5;
 
@@ -17,10 +21,10 @@ const TABS = [
   { id: 'today', label: 'Today' },
   { id: 'calendar', label: 'Calendar' },
   { id: 'messages', label: 'Messages' },
+  { id: 'home', label: 'Home' },
   { id: 'ask', label: 'Ask' },
-  { id: 'family', label: 'Family' },
 ];
-const PAGES = ['settings', 'memory'];
+const PAGES = ['family', 'settings', 'memory', 'kitchen'];
 
 const ui = {
   tab: 'today',
@@ -28,6 +32,8 @@ const ui = {
   calWeekStart: null,
   calDay: null,
   msgTab: 'to',
+  homeTab: 'shopping',
+  mealWeek: null,
   memFilter: 'all',
   askBusy: false,
   aiRundown: null, // { key, text }
@@ -71,7 +77,14 @@ function waitingForMe() {
 
 
 // ---------- Rendering ----------
-const TITLES = { today: 'Today', calendar: 'Calendar', messages: 'Messages', ask: 'Ask Family OS', family: 'Family', settings: 'Settings', memory: 'Memory' };
+const TITLES = { today: 'Today', calendar: 'Calendar', messages: 'Messages', home: 'Home', ask: 'Ask Family OS', family: 'Family', settings: 'Settings', memory: 'Memory', kitchen: 'Kitchen' };
+
+// The rundown, plus weather, dinner, chores and countdowns.
+function fullRundown(id, t) {
+  const rd = rundownFor(id, t);
+  const extra = homeRundownLines(id, t);
+  return { ...rd, lines: [...(extra[0]?.startsWith('Weather') ? [extra.shift()] : []), ...rd.lines, ...extra] };
+}
 
 function render() {
   if (!store.state?.meId) return;
@@ -83,13 +96,15 @@ function render() {
     family: store.state.family?.name || '',
     settings: 'Your account, preferences and this phone',
     memory: 'Things Family OS remembers',
+    home: 'Shopping, meals, chores and countdowns',
   };
   $('#pageSub').textContent = subs[ui.tab] || '';
   document.body.dataset.tab = ui.tab;
   $('#composerInput').placeholder = ui.tab === 'ask' ? 'Ask Family OS anything…' : 'Tell Family OS…';
   const view = $('#view');
-  const screens = { today: renderToday, calendar: renderCalendar, messages: renderMessages, ask: renderAsk, family: renderFamily, settings: renderSettings, memory: renderMemory };
-  view.innerHTML = viewAsBanner() + screens[ui.tab]();
+  const screens = { today: renderToday, calendar: renderCalendar, messages: renderMessages, home: () => renderHome(ui), ask: renderAsk, family: renderFamily, settings: renderSettings, memory: renderMemory, kitchen: renderKitchen };
+  view.innerHTML = (ui.tab === 'kitchen' ? '' : viewAsBanner()) + screens[ui.tab]();
+  if (ui.tab === 'kitchen') startKitchenClock();
   if (ui.tab === 'ask') requestAnimationFrame(() => window.scrollTo(0, document.body.scrollHeight));
   if (ui.tab === 'today') maybeAutoRundown();
 }
@@ -108,7 +123,8 @@ function renderNav() {
       ${t.id === 'messages' && count ? `<span class="badge">${count}</span>` : ''}
     </a>`).join('');
   $('#tabbar').innerHTML = html;
-  $('#sideNav').innerHTML = html + `
+  const extra = [['family', 'Family'], ['kitchen', 'Kitchen display']].map(([id, label]) => `<a class="tab" href="#${id}" ${ui.tab === id ? 'aria-current="page"' : ''}>${I[id === 'kitchen' ? 'screen' : id]}<span>${label}</span></a>`).join('');
+  $('#sideNav').innerHTML = html + extra + `
     <a class="tab" href="#memory" ${ui.tab === 'memory' ? 'aria-current="page"' : ''}>${I.memory}<span>Memory</span></a>
     <a class="tab" href="#settings" ${ui.tab === 'settings' ? 'aria-current="page"' : ''}>${I.settings}<span>Settings</span></a>`;
   const p = me();
@@ -120,7 +136,7 @@ function nudgeHTML(n) {
   const r = n.relay ? store.state.relays.find((x) => x.id === n.relay) : null;
   const action = r
     ? `<button class="btn sm act" data-action="done" data-id="${r.id}">${I.check}Done</button>`
-    : '';
+    : n.chore ? `<button class="btn sm act" data-action="chore-toggle" data-id="${n.chore}">${I.check}Done</button>` : '';
   const tag = n.link ? `a href="#${n.link}"` : 'div';
   return `<${tag} class="nudge ${n.tone}">
     <span class="ic">${I[n.icon] || I.bell}</span>
@@ -132,9 +148,9 @@ function nudgeHTML(n) {
 function renderToday() {
   const t = now();
   const id = store.state.meId;
-  const rd = rundownFor(id, t);
+  const rd = fullRundown(id, t);
   const aiText = ui.aiRundown?.key === rundownKey() ? ui.aiRundown.text : '';
-  const nudges = nudgesFor(id, t);
+  const nudges = [...nudgesFor(id, t), ...homeNudges(id, t)].sort((a, b) => (a.tone === 'now' ? 0 : 1) - (b.tone === 'now' ? 0 : 1));
   const forMe = waitingForMe().filter((r) => r.kind !== 'remind');
   const todays = eventsFor(id, startOfDay(t), startOfDay(t) + DAY);
 
@@ -160,6 +176,8 @@ function renderToday() {
     </div>
 
     <div>
+      <div class="section"><h2>At a glance</h2></div>
+      ${todayExtras()}
       <div class="section"><h2>Coming up</h2></div>
       <div class="nudges">
         ${nudges.length ? nudges.slice(0, 8).map(nudgeHTML).join('') : '<div class="card empty">All clear. Nothing needs you right now.</div>'}
@@ -234,6 +252,8 @@ function renderCalendar() {
     ${strip}
     <div class="row" style="margin-top:10px">
       <button class="btn sm" data-action="email">${I.mail}Add from an email</button>
+      <button class="btn sm" data-action="ics-import">${I.share}Import .ics</button>
+      <button class="btn sm" data-action="ics-export">${I.calendar}Export to my calendar</button>
       ${ui.calDay !== null ? '<button class="btn sm ghost" data-action="cal-day" data-day="">Show whole week</button>' : ''}
     </div>
     ${blocks}
@@ -537,6 +557,14 @@ function renderSettings() {
       ${offset ? `<p style="margin:10px 0 0">Pretend time: <b>${fmtDay(now(), Date.now(), { long: true })}, ${fmtTime(now())}</b></p>` : ''}
     </div>` : ''}
 
+    <div class="section"><h2>Home and calendar</h2></div>
+    <div class="card list">
+      <button class="list-item" data-action="wx-place">${I.cloud}<span class="tx"><b>Weather town</b><span>${esc(weatherPlace()?.name || 'Not set')}${!prefs.weatherPlace && weatherPlace() ? ' (demo default)' : ''}</span></span><span class="chev">${I.right}</span></button>
+      <button class="list-item" data-action="ics-import">${I.share}<span class="tx"><b>Import a calendar</b><span>School terms, clubs or work, from a .ics file</span></span><span class="chev">${I.right}</span></button>
+      <button class="list-item" data-action="ics-export">${I.calendar}<span class="tx"><b>Export the family calendar</b><span>Add it to Apple, Google or Outlook calendar</span></span><span class="chev">${I.right}</span></button>
+      <a class="list-item" href="#kitchen">${I.screen}<span class="tx"><b>Kitchen display</b><span>Full-screen view for a tablet</span></span><span class="chev">${I.right}</span></a>
+    </div>
+
     <div class="section"><h2>Your data</h2></div>
     <div class="card list">
       <button class="list-item" data-action="export">${I.share}<span class="tx"><b>Download a copy</b><span>Everything you can see, as a file</span></span></button>
@@ -557,7 +585,7 @@ async function makeAiRundown() {
   ui.aiRundownBusy = true;
   render();
   try {
-    const rd = rundownFor(store.state.meId, now());
+    const rd = fullRundown(store.state.meId, now());
     const text = await aiRundown(store.state.meId, rd.lines);
     if (text) ui.aiRundown = { key: rundownKey(), text };
   } catch (e) {
@@ -714,6 +742,12 @@ function timeRow(a = '19:00', b = '21:00') {
 function handleInput(text, source = 'text') {
   const t = now();
   const ctx = { people: store.state.people, meId: store.state.meId, now: t };
+  const home = parseHome(text, t);
+  if (home) {
+    const [main, sub] = applyHome(home);
+    toast(main, sub, { undo: true });
+    return true;
+  }
   const r = interpret(text, ctx);
   snapshot();
 
@@ -839,7 +873,7 @@ function setupComposer() {
 function speakRundown() {
   if (!('speechSynthesis' in window)) { toast('Your browser can’t read aloud'); return; }
   if (speechSynthesis.speaking) { speechSynthesis.cancel(); return; }
-  const rd = rundownFor(store.state.meId, now());
+  const rd = fullRundown(store.state.meId, now());
   const aiText = ui.aiRundown?.key === rundownKey() ? ui.aiRundown.text : '';
   const u = new SpeechSynthesisUtterance([rd.greeting, ...(aiText ? [aiText] : rd.lines)].join(' '));
   u.lang = 'en-GB';
@@ -887,6 +921,9 @@ function onClick(ev) {
   const a = el.dataset.action;
   const id = el.dataset.id;
   const relay = id ? store.state.relays.find((r) => r.id === id) : null;
+  // Buttons inside a tappable card shouldn't also follow the card's link.
+  if (el.tagName === 'BUTTON' && el.closest('a[href]')) ev.preventDefault();
+  if (homeClick(a, el, id, ui)) return;
 
   switch (a) {
     case 'view-as': pickPersonSheet(); break;
@@ -1091,7 +1128,7 @@ function onClick(ev) {
       break;
     case 'export': {
       const s = store.state;
-      const data = { exported: new Date().toISOString(), family: s.family, people: s.people, events: s.events, relays: s.relays, memories: s.memories, chat: s.chat };
+      const data = { exported: new Date().toISOString(), family: s.family, people: s.people, events: s.events, relays: s.relays, memories: s.memories, items: s.items, chat: s.chat };
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
       a.download = `family-os-${new Date().toISOString().slice(0, 10)}.json`;
@@ -1107,6 +1144,7 @@ function onSubmit(ev) {
   if (!form) return;
   ev.preventDefault();
   const kind = form.dataset.form;
+  if (homeSubmit(form, kind)) return;
 
   if (kind === 'reply') {
     const val = form.reply.value.trim();
@@ -1200,8 +1238,9 @@ function onPrefChange(ev) {
 
 // ---------- Start ----------
 function route() {
-  const h = location.hash.replace('#', '').split('&')[0];
+  const [h, sub] = location.hash.replace('#', '').split('&');
   ui.tab = TABS.some((t) => t.id === h) || PAGES.includes(h) ? h : 'today';
+  if (ui.tab === 'home' && sub) ui.homeTab = sub;
   render();
   if (ui.tab !== 'ask') window.scrollTo(0, 0);
 }
@@ -1213,7 +1252,10 @@ async function boot() {
   if (booting || running) return;
   booting = true;
   try {
-    const user = await backend.getUser();
+    let user = await backend.getUser();
+    // ?demo opens straight into the made-up family, no typing (used by the showcase page).
+    const params = new URLSearchParams(location.search);
+    if (params.has('demo') && backend.isDemo) user = await startDemo(user, params.get('as'));
     if (!user) { showSignIn(backend, { onSignedIn: () => { booting = false; boot(); } }); return; }
     showLoading();
     const loaded = await backend.loadFamily();
@@ -1249,6 +1291,34 @@ async function boot() {
   }
 }
 
+async function startDemo(user, as) {
+  if (!user) user = await backend.signInGuest();
+  let loaded = await backend.loadFamily();
+  if (!loaded?.family) {
+    await backend.createFamily({ name: 'The Demo Family', seedDemo: true, now: Date.now() });
+    loaded = await backend.loadFamily();
+  }
+  const want = loaded.people.some((p) => p.id === as) ? as : 'mum';
+  if (!loaded.personId) await backend.claimPerson(want);
+  else if (as && as !== loaded.personId && loaded.people.some((p) => p.id === as)) await backend.claimPerson(as);
+  history.replaceState(null, '', location.pathname + location.hash);
+  return user;
+}
+
+// Keyboard: "/" or Ctrl/Cmd+K jumps to the box; 1 to 5 switch sections.
+function onKey(e) {
+  if (!running) return;
+  const typing = document.activeElement?.matches('input, textarea, select');
+  if ((e.key === 'k' && (e.metaKey || e.ctrlKey)) || (e.key === '/' && !typing)) {
+    e.preventDefault();
+    $('#composerInput').focus();
+    return;
+  }
+  if (!typing && !e.metaKey && !e.ctrlKey && !e.altKey && /^[1-5]$/.test(e.key) && $('#sheet').hidden) {
+    location.hash = TABS[+e.key - 1].id;
+  }
+}
+
 async function start() {
   document.addEventListener('click', onClick);
   document.addEventListener('submit', onSubmit);
@@ -1257,6 +1327,9 @@ async function start() {
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
   window.addEventListener('hashchange', () => { if (running) route(); });
   setupComposer();
+  initHome({ render });
+  document.addEventListener('keydown', onKey);
+  if (new URLSearchParams(location.search).has('embed')) document.body.classList.add('embed');
 
   showLoading('Opening Family OS…');
   backend = await pickBackend();

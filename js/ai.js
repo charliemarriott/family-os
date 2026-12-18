@@ -11,6 +11,7 @@
 import { store, uid } from './store.js';
 import { interpret, extractWhen, startOfDay, personByWord } from './parser.js';
 import { now, fmtTime, fmtDay, eventsFor, whoLabel, nameOf, createRelay, relayForSender } from './brain.js';
+import { homeContext, addShopping, setMeal, mealOn, starsThisWeek } from './home.js';
 
 const DAY = 864e5;
 const KEY_STORE = 'familyos.openrouterKey';
@@ -79,6 +80,7 @@ export function buildContext(personId = store.state.meId) {
     lines.push('\nThings Family OS remembers:');
     for (const m of mems) lines.push(`- (about ${m.about}${m.private ? ', private to this person' : ''}) ${m.text}`);
   }
+  lines.push(homeContext());
   return lines.join('\n');
 }
 
@@ -96,11 +98,14 @@ You can take actions. Reply with ONLY a JSON object, no other text, in this shap
    {"type": "delete_event", "id": "event id"},
    {"type": "relay", "kind": "ask" | "remind" | "tell", "to": ["mum"], "text": "about the black tie (worded as the sender would say it after the verb)"},
    {"type": "todo", "text": "to book the MOT"},
-   {"type": "remember", "about": "person id or all", "text": "a short fact worth remembering", "private": false}
+   {"type": "remember", "about": "person id or all", "text": "a short fact worth remembering", "private": false},
+   {"type": "shopping", "items": ["Milk", "Eggs"]},
+   {"type": "meal", "date": "YYYY-MM-DD", "title": "Chicken curry", "ingredients": ["Chicken", "Rice"]}
  ]}
 Use people ids exactly as given. "everyone" means use "all" in people for events.
 Only take actions the person clearly asked for, or obviously wants (for example "Harry's got a dentist appointment Thursday at 3" means add it).
 Use "remember" when they tell you a lasting fact (allergies, sizes, routines, preferences) or say "remember".
+You also run the household: a shared shopping list, the dinner plan, kids' chores (with stars) and countdowns. Use "shopping" when they need to buy things and "meal" to plan dinners; offer to add a meal's ingredients to the shopping list.
 For relays, Family OS delivers the message at the recipient's next good moment, so say that.`;
 
 // ---------- Talking to the model ----------
@@ -190,6 +195,14 @@ export function applyActions(actions, source = 'ai') {
         const text = /^to\b/i.test(a.text) ? a.text : `to ${a.text}`;
         createRelay({ from: s.meId, to: [s.meId], kind: 'remind', text, notBefore: null, self: true });
         done.push(`Added to your to-dos: ${text.replace(/^to\s+/i, '')}`);
+      } else if (a.type === 'shopping') {
+        const added = addShopping((a.items || []).map(String).slice(0, 30));
+        if (added.length) done.push(`Added to shopping: ${added.join(', ')}`);
+      } else if (a.type === 'meal') {
+        const d = parseStamp(a.date);
+        if (!d || !a.title) continue;
+        const m = setMeal(startOfDay(d), String(a.title), Array.isArray(a.ingredients) ? a.ingredients.map(String).slice(0, 20) : undefined);
+        done.push(`Dinner ${fmtDay(d)}: ${m.title}`);
       } else if (a.type === 'remember') {
         if (!a.text) continue;
         const about = a.about && (a.about === 'all' || store.person(a.about)) ? a.about : 'all';
@@ -228,6 +241,27 @@ function demoAnswer(text) {
     const list = s.memories.filter((x) => !who || x.about === who.id);
     if (!list.length) return { reply: who ? `I don’t have anything saved about ${who.name} yet. Tell me, starting with “remember that”.` : 'Nothing saved yet. Tell me things starting with “remember that”.', actions: [] };
     return { reply: list.slice(-5).map((x) => x.text).join(' '), actions: [] };
+  }
+
+  // Household questions.
+  if (/\b(dinner|tea tonight|for tea|eating tonight|meal plan)\b/.test(lower)) {
+    const tmr = /\btomorrow\b/.test(lower);
+    const day = startOfDay(t) + (tmr ? DAY : 0);
+    const m = mealOn(day);
+    if (/\b(week|plan)\b/.test(lower)) {
+      const list = Array.from({ length: 7 }, (_, i) => [startOfDay(t) + i * DAY]).map(([d]) => [d, mealOn(d)]).filter(([, x]) => x);
+      return { reply: list.length ? `This week: ${list.map(([d, x]) => `${fmtDay(d)} ${x.title.toLowerCase()}`).join(', ')}.` : 'Nothing’s planned yet. Try “dinner Friday fish and chips”.', actions: [] };
+    }
+    return { reply: m ? `${tmr ? 'Tomorrow' : 'Tonight'} it’s ${m.title.toLowerCase()}.` : `Nothing planned for ${tmr ? 'tomorrow' : 'tonight'} yet. Say “dinner ${tmr ? 'tomorrow' : 'tonight'} is…” and I’ll add it.`, actions: [] };
+  }
+  if (/\b(shopping|what do we need|need from the shop|the list)\b/.test(lower)) {
+    const list = s.items.filter((x) => x.kind === 'shop' && !x.done);
+    return { reply: list.length ? `${list.length} things on the list: ${list.map((x) => x.text.toLowerCase()).join(', ')}.` : 'The shopping list is empty.', actions: [] };
+  }
+  if (/\b(stars|chores?|jobs?)\b/.test(lower)) {
+    const st = starsThisWeek(t);
+    const board = Object.entries(st).sort((a, b) => b[1] - a[1]);
+    return { reply: board.length ? `Stars this week: ${board.map(([p, n]) => `${nameOf(p)} ${n}`).join(', ')}.` : 'No chores done yet this week.', actions: [] };
   }
 
   const question = /\?$/.test(lower) || /^(what|when|who|where|is|are|does|do|have|has|am|can|should|how|any)\b/.test(lower);

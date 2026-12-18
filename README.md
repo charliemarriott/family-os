@@ -40,6 +40,29 @@ personal agents and photo storage.
   leave the family, delete your account.
 - **AI-written morning rundown** (optional, once AI is on).
 
+## What's new in version three
+
+- **A showcase page** (`index.html`): an exhibition-style tour with the real app
+  running live inside a phone, a "try the brain" playground that uses the app's
+  own parser, and a drag-the-clock demo of how messages wait for good moments.
+  The app itself now lives at `app.html` (`/demo` opens it with the made-up family).
+- **Home tab** with four parts:
+  - **Shopping list**, shared, sorted into aisles automatically. Type
+    `we need milk and eggs` anywhere.
+  - **Meal planner** for the week. `dinner Friday fish and chips`, fill the gaps
+    with ideas, and send every ingredient to the shopping list in one tap.
+  - **Chores and stars**: daily and weekly jobs, a star chart that resets each
+    Monday, and "swap jobs round" to rotate them between the kids.
+  - **Countdowns**: Christmas, holidays and everyone's birthday.
+- **Weather** on the Today screen and in the rundown ("rain later, take a coat"),
+  from Open-Meteo (free, no account). Set the town in Settings.
+- **Kitchen display** (`#kitchen`): a big full-screen view for a tablet on the fridge.
+- **Calendar files**: import a school or club calendar (.ics), export the family
+  calendar to Apple, Google or Outlook.
+- The assistant knows about the lists and can add shopping and plan meals.
+- Keyboard shortcuts on a laptop: `/` or Ctrl/Cmd+K to type, 1 to 5 to switch sections.
+- Hosted on **Vercel** (free plan) as well as GitHub Pages. `vercel.json` sets the headers.
+
 ## Demo mode and online mode
 
 With `js/config.js` empty, Family OS runs in **demo mode**: accounts and data
@@ -62,8 +85,9 @@ never in the app. Step-by-step instructions, with every click:
 
 ## Trying it
 
-- Open `index.html` through any simple web server, for example
-  `python3 -m http.server` in this folder, then visit http://localhost:8000.
+- Open the folder through any simple web server, for example
+  `python3 -m http.server` in this folder, then visit http://localhost:8000
+  for the showcase page or http://localhost:8000/app.html for the app.
 - Tap **Just look around** for a ready-made demo, or create an account.
 - In **Settings → Try it out** you can view as someone else, or jump the clock
   forward to watch messages arrive at good moments and reminders get chased.
@@ -72,8 +96,11 @@ never in the app. Step-by-step instructions, with every click:
 
 | File | What it is |
 | --- | --- |
-| `index.html` | The page itself |
-| `css/app.css` | How it looks, phone first |
+| `index.html`, `css/site.css`, `js/site.js` | The showcase page |
+| `app.html` | The app itself |
+| `css/app.css` | How the app looks, phone first |
+| `js/home.js` | Shopping, meals, chores, countdowns, weather, kitchen display, .ics |
+| `vercel.json` | Vercel hosting settings |
 | `js/app.js` | The screens and buttons |
 | `js/auth.js` | Sign in, sign up, joining a family |
 | `js/ai.js` | The assistant |

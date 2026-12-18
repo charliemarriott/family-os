@@ -1,0 +1,853 @@
+// Family OS: the household side. Shopping list, meal plan, chores (with stars
+// for the kids), countdowns, weather, the kitchen display and calendar files.
+//
+// Everything lives in store.state.items, one list with a `kind` on each:
+//   shop      { text, cat, done, addedBy, created }
+//   meal      { date: 'YYYY-MM-DD', title, ingredients: [], by }
+//   chore     { title, who, every: 'day' | 'week', stars, log: [{ date, by }] }
+//   countdown { title, date (ms) }
+
+import { store, uid } from './store.js';
+import { startOfDay } from './parser.js';
+import { now, fmtTime, nameOf, eventsFor, whoLabel } from './brain.js';
+import { $, esc, I, avatar, openSheet, forceCloseSheet, toast, markUndo } from './ui.js';
+
+const DAY = 864e5;
+let rerender = () => {};
+
+export function initHome({ render }) {
+  rerender = render;
+}
+
+// ---------- Small helpers ----------
+const pad = (n) => String(n).padStart(2, '0');
+export const ymd = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const fromYmd = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d).getTime(); };
+const addDays = (ms, n) => { const d = new Date(ms); d.setDate(d.getDate() + n); return d.getTime(); };
+export function mondayOf(ms) {
+  const d = new Date(startOfDay(ms));
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  return d.getTime();
+}
+const items = (kind) => (store.state.items || []).filter((x) => x.kind === kind);
+const capital = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
+const snapshot = () => markUndo(store.snapshot());
+const save = () => { store.save(); rerender(); };
+
+// ---------- Shopping ----------
+const AISLES = [
+  ['Fruit & veg', /\b(apple|banana|orange|lemon|lime|grape|berr|melon|pear|peach|plum|avocado|tomato|potato|onion|garlic|carrot|pepper|broccoli|lettuce|salad|spinach|cucumber|courgette|mushroom|leek|celery|herb|parsley|basil|coriander|ginger|veg|fruit|kale|cabbage|sprout|parsnip|swede|beans?)\b/i],
+  ['Fridge', /\b(milk|cheese|butter|yog|cream|egg|ham|bacon|sausage|chicken|mince|beef|pork|lamb|fish|salmon|cod|prawn|houmous|hummus|juice|parmesan|cheddar)\b/i],
+  ['Bakery', /\b(bread|loaf|sourdough|roll|bagel|croissant|wrap|pitta|crumpet|muffin|cake|bun|baguette)\b/i],
+  ['Cupboard', /\b(pasta|spaghetti|rice|noodle|flour|sugar|oil|vinegar|sauce|ketchup|mayo|stock|tin|tinned|beans|soup|cereal|oats|porridge|jam|honey|peanut|coffee|tea|biscuit|crisps|chocolate|spice|salt|pepper|gravy|lentil|chickpea|tomatoes)\b/i],
+  ['Frozen', /\b(frozen|ice cream|peas|chips|fish fingers|pizza)\b/i],
+  ['Household', /\b(bin bag|kitchen roll|toilet roll|loo roll|washing|detergent|bleach|cleaner|sponge|foil|cling|battery|batteries|bulb|wrapping|tape|candle|matches|dishwasher|fairy)\b/i],
+  ['Health', /\b(toothpaste|toothbrush|shampoo|conditioner|soap|deodorant|plaster|paracetamol|ibuprofen|calpol|vitamin|razor|suncream|tissues)\b/i],
+  ['Drinks', /\b(water|squash|lemonade|cola|coke|wine|beer|gin|prosecco|fizzy)\b/i],
+];
+
+export function aisleFor(text) {
+  for (const [name, re] of AISLES) if (re.test(text)) return name;
+  return 'Other';
+}
+
+function splitList(s) {
+  return s.split(/\s*(?:,|\band\b|&|\+)\s*/i).map((x) => x.trim().replace(/^(some|a|an|more)\s+/i, '').replace(/[.!]+$/, '')).filter(Boolean);
+}
+
+export function addShopping(list, by = store.state.meId) {
+  const have = new Set(items('shop').filter((x) => !x.done).map((x) => x.text.toLowerCase()));
+  const added = [];
+  for (const raw of list) {
+    const text = capital(String(raw).trim()).slice(0, 80);
+    if (!text || have.has(text.toLowerCase())) continue;
+    // Bring back a ticked one rather than adding a duplicate.
+    const old = items('shop').find((x) => x.done && x.text.toLowerCase() === text.toLowerCase());
+    if (old) { old.done = false; old.addedBy = by; old.created = now(); } else {
+      store.state.items.push({ id: uid(), kind: 'shop', text, cat: aisleFor(text), done: false, addedBy: by, created: now() });
+    }
+    have.add(text.toLowerCase());
+    added.push(text);
+  }
+  return added;
+}
+
+// ---------- Meals ----------
+const DAY_WORDS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+const DAY_RE = '(today|tonight|tomorrow|sun(?:day)?|mon(?:day)?|tue(?:s|sday)?|wed(?:s|nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?)';
+
+function dayFromWord(word, ref = now()) {
+  const w = word.toLowerCase();
+  if (w === 'today' || w === 'tonight') return startOfDay(ref);
+  if (w === 'tomorrow') return addDays(startOfDay(ref), 1);
+  const idx = DAY_WORDS.findIndex((d) => d.startsWith(w.slice(0, 3)));
+  if (idx < 0) return null;
+  const diff = (idx - new Date(ref).getDay() + 7) % 7;
+  return addDays(startOfDay(ref), diff);
+}
+
+export function setMeal(dateMs, title, ingredients, by = store.state.meId) {
+  const key = ymd(dateMs);
+  let m = items('meal').find((x) => x.date === key);
+  if (!title) {
+    if (m) store.state.items = store.state.items.filter((x) => x !== m);
+    return null;
+  }
+  if (!m) { m = { id: uid(), kind: 'meal', date: key, title: '', ingredients: [], by }; store.state.items.push(m); }
+  const newTitle = capital(title.trim()).slice(0, 80);
+  if (ingredients) m.ingredients = ingredients;
+  else if (newTitle !== m.title) {
+    // A different dinner: use the known recipe's ingredients, or start empty.
+    const idea = MEAL_IDEAS.find(([n]) => n.toLowerCase() === newTitle.toLowerCase());
+    m.ingredients = idea ? idea[1].split(/\s*,\s*/) : [];
+  }
+  m.title = newTitle;
+  m.by = by;
+  return m;
+}
+
+export function mealOn(dateMs) {
+  return items('meal').find((x) => x.date === ymd(dateMs)) || null;
+}
+
+const MEAL_IDEAS = [
+  ['Spaghetti bolognese', 'Mince, Spaghetti, Chopped tomatoes, Onion'], ['Chicken curry', 'Chicken, Curry paste, Coconut milk, Rice'],
+  ['Shepherd’s pie', 'Lamb mince, Potatoes, Carrots, Peas'], ['Fajitas', 'Chicken, Peppers, Wraps, Sour cream'],
+  ['Fish and chips', 'Fish fillets, Oven chips, Peas'], ['Homemade pizza', 'Pizza bases, Mozzarella, Passata'],
+  ['Sausage and mash', 'Sausages, Potatoes, Gravy granules'], ['Stir fry', 'Noodles, Stir fry veg, Soy sauce'],
+  ['Chilli con carne', 'Mince, Kidney beans, Chopped tomatoes, Rice'], ['Roast chicken', 'Chicken, Potatoes, Carrots'],
+  ['Lasagne', 'Mince, Lasagne sheets, Chopped tomatoes, Cheddar'], ['Jacket potatoes', 'Potatoes, Beans, Cheddar'],
+  ['Salmon and rice', 'Salmon fillets, Rice, Broccoli'], ['Carbonara', 'Spaghetti, Bacon, Eggs, Parmesan'],
+];
+
+// ---------- Chores ----------
+function choreDone(c, ref = now()) {
+  const today = ymd(ref);
+  if (c.every === 'day') return c.log.some((l) => l.date === today);
+  const ws = ymd(mondayOf(ref));
+  return c.log.some((l) => l.date >= ws && l.date <= today);
+}
+
+export function starsThisWeek(ref = now()) {
+  const ws = ymd(mondayOf(ref));
+  const out = {};
+  for (const c of items('chore')) {
+    for (const l of c.log) if (l.date >= ws) out[l.by] = (out[l.by] || 0) + (c.stars || 1);
+  }
+  return out;
+}
+
+// ---------- Countdowns ----------
+export function countdowns(ref = now()) {
+  const d0 = startOfDay(ref);
+  const list = items('countdown').filter((c) => c.date >= d0).map((c) => ({ ...c, auto: false }));
+  for (const p of store.state.people) {
+    if (!p.birthday) continue;
+    const [, m, d] = p.birthday.split('-').map(Number);
+    if (!m || !d) continue;
+    const y = new Date(ref).getFullYear();
+    let next = new Date(y, m - 1, d).getTime();
+    if (next < d0) next = new Date(y + 1, m - 1, d).getTime();
+    list.push({ id: `bday-${p.id}`, title: `${p.name}’s birthday`, date: next, auto: true, person: p.id });
+  }
+  return list.sort((a, b) => a.date - b.date).map((c) => ({ ...c, days: Math.round((c.date - d0) / DAY) }));
+}
+
+const daysText = (n) => (n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : `${n} days`);
+
+// ---------- Weather (Open-Meteo: free, no key, no account) ----------
+const WX_KEY = 'familyos.weather.v1';
+const DEMO_PLACE = { name: 'London', lat: 51.5074, lon: -0.1278 };
+const WX_CODES = {
+  0: ['Clear', 'sun'], 1: ['Mostly clear', 'sun'], 2: ['Partly cloudy', 'partsun'], 3: ['Cloudy', 'cloud'],
+  45: ['Foggy', 'cloud'], 48: ['Foggy', 'cloud'], 51: ['Drizzle', 'rain'], 53: ['Drizzle', 'rain'], 55: ['Drizzle', 'rain'],
+  61: ['Light rain', 'rain'], 63: ['Rain', 'rain'], 65: ['Heavy rain', 'rain'], 66: ['Freezing rain', 'rain'], 67: ['Freezing rain', 'rain'],
+  71: ['Light snow', 'snow'], 73: ['Snow', 'snow'], 75: ['Heavy snow', 'snow'], 77: ['Snow', 'snow'],
+  80: ['Showers', 'rain'], 81: ['Showers', 'rain'], 82: ['Heavy showers', 'rain'], 85: ['Snow showers', 'snow'], 86: ['Snow showers', 'snow'],
+  95: ['Thunderstorms', 'storm'], 96: ['Thunderstorms', 'storm'], 99: ['Thunderstorms', 'storm'],
+};
+const WX_ICON = {
+  sun: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
+  partsun: '<svg viewBox="0 0 24 24"><path d="M8 3v1.5M3.5 8H2M4.6 4.6l1 1M11.4 4.6l-1 1"/><path d="M5.3 10.5A3.5 3.5 0 0 1 11 6.6"/><path d="M8 20a4 4 0 1 1 .7-7.9A5 5 0 0 1 18 13a3.5 3.5 0 0 1-.5 7H8Z"/></svg>',
+  cloud: '<svg viewBox="0 0 24 24"><path d="M7 18a5 5 0 1 1 .9-9.9A6 6 0 0 1 19 10a4 4 0 0 1-1 8H7Z"/></svg>',
+  rain: '<svg viewBox="0 0 24 24"><path d="M7 15a5 5 0 1 1 .9-9.9A6 6 0 0 1 19 7a4 4 0 0 1-1 8H7Z"/><path d="M8 18l-1 3M12 18l-1 3M16 18l-1 3"/></svg>',
+  snow: '<svg viewBox="0 0 24 24"><path d="M7 14a5 5 0 1 1 .9-9.9A6 6 0 0 1 19 6a4 4 0 0 1-1 8H7Z"/><path d="M8 18h.01M12 20h.01M16 18h.01M10 22h.01M14 22h.01"/></svg>',
+  storm: '<svg viewBox="0 0 24 24"><path d="M7 15a5 5 0 1 1 .9-9.9A6 6 0 0 1 19 7a4 4 0 0 1-1 8H7Z"/><path d="m12 14-2 4h4l-2 4"/></svg>',
+};
+
+let wx = null; // { place, at, current, daily }
+let wxLoading = false;
+
+export function weatherPlace() {
+  const p = store.state.prefs.weatherPlace;
+  if (p?.lat != null) return p;
+  return store.backend?.isDemo ? DEMO_PLACE : null;
+}
+
+export function weather() {
+  const place = weatherPlace();
+  if (!place) return null;
+  if (!wx) { try { wx = JSON.parse(localStorage.getItem(WX_KEY)); } catch { wx = null; } }
+  const fresh = wx && wx.place?.name === place.name && Date.now() - wx.at < 30 * 60e3;
+  if (!fresh) loadWeather(place);
+  return wx && wx.place?.name === place.name ? wx : null;
+}
+
+async function loadWeather(place) {
+  if (wxLoading) return;
+  wxLoading = true;
+  try {
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${place.lat}&longitude=${place.lon}`
+      + '&current=temperature_2m,weather_code,wind_speed_10m,apparent_temperature'
+      + '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max'
+      + '&timezone=auto&forecast_days=4';
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`Weather service said ${res.status}`);
+    const j = await res.json();
+    wx = { place, at: Date.now(), current: j.current, daily: j.daily };
+    try { localStorage.setItem(WX_KEY, JSON.stringify(wx)); } catch { /* full */ }
+    rerender();
+  } catch (e) {
+    console.warn('Weather unavailable', e);
+  } finally {
+    wxLoading = false;
+  }
+}
+
+export async function findPlace(name) {
+  const res = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(name)}&count=1&language=en&format=json`);
+  const j = await res.json();
+  const r = j.results?.[0];
+  if (!r) throw new Error(`Couldn’t find “${name}”. Try a nearby town.`);
+  return { name: r.name, lat: r.latitude, lon: r.longitude, region: r.admin1 || r.country || '' };
+}
+
+const wxInfo = (code) => WX_CODES[code] || ['', 'cloud'];
+
+// One plain sentence for the rundown, e.g. "8° and rain later (70%), take a coat."
+export function weatherLine() {
+  const w = weather();
+  if (!w?.daily) return '';
+  const [desc] = wxInfo(w.daily.weather_code[0]);
+  const hi = Math.round(w.daily.temperature_2m_max[0]);
+  const lo = Math.round(w.daily.temperature_2m_min[0]);
+  const rain = w.daily.precipitation_probability_max?.[0] ?? 0;
+  let tip = '';
+  if (rain >= 60) tip = ' Take a coat or an umbrella.';
+  else if (lo <= 1) tip = ' It’ll be icy first thing, so leave time to de-ice the car.';
+  else if (hi >= 24) tip = ' Suncream for the kids.';
+  return `Weather in ${w.place.name}: ${desc.toLowerCase()}, ${lo}° to ${hi}°${rain >= 30 ? `, ${rain}% chance of rain` : ''}.${tip}`;
+}
+
+function weatherCard({ big = false } = {}) {
+  const w = weather();
+  const place = weatherPlace();
+  if (!place) {
+    return `<button class="card wx wx-empty" data-action="wx-place">${WX_ICON.partsun}<span class="tx"><b>Add the weather</b><span>Tell Family OS your town</span></span></button>`;
+  }
+  if (!w?.current) return `<div class="card wx"><span class="wx-ic">${WX_ICON.cloud}</span><span class="tx"><b>${esc(place.name)}</b><span>Getting the weather…</span></span></div>`;
+  const [desc, ic] = wxInfo(w.current.weather_code);
+  const days = w.daily.time.slice(1, 4).map((d, i) => {
+    const [, dic] = wxInfo(w.daily.weather_code[i + 1]);
+    return `<span class="wx-day"><small>${new Date(d).toLocaleDateString('en-GB', { weekday: 'short' })}</small>${WX_ICON[dic]}<b>${Math.round(w.daily.temperature_2m_max[i + 1])}°</b></span>`;
+  }).join('');
+  return `<${big ? 'div' : 'button'} class="card wx ${big ? 'big' : ''}" ${big ? '' : 'data-action="wx-place"'}>
+    <span class="wx-ic">${WX_ICON[ic]}</span>
+    <span class="tx"><b>${Math.round(w.current.temperature_2m)}° <em>${esc(desc)}</em></b>
+      <span>${esc(w.place.name)} · feels ${Math.round(w.current.apparent_temperature)}° · ${Math.round(w.daily.temperature_2m_min[0])}° to ${Math.round(w.daily.temperature_2m_max[0])}°</span></span>
+    <span class="wx-days">${days}</span>
+  </${big ? 'div' : 'button'}>`;
+}
+
+// ---------- Understanding typed commands ----------
+// Returns null if it isn't a household command, so the normal rules run.
+export function parseHome(text, ref = now()) {
+  const t = text.trim();
+  let m = t.match(/^(?:please\s+)?(?:add|put|stick)\s+(.+?)\s+(?:to|on|onto)\s+(?:the\s+|our\s+)?(?:shopping(?:\s+list)?|list|shop)\s*[.!]?$/i);
+  if (m) return { type: 'shop', items: splitList(m[1]) };
+  m = t.match(/^(?:we\s+need|we(?:'re|’re| are)\s+(?:out of|low on|running low on)|out of|need to buy|buy|pick up some|shopping:)\s+(.+)$/i);
+  if (m && !/\b(at|by|before|on)\s+\d/.test(m[1])) return { type: 'shop', items: splitList(m[1]) };
+
+  m = t.match(new RegExp(`^(?:dinner|tea|supper)\\s+(?:on\\s+)?${DAY_RE}\\s*(?:is|will be|:|-|=)?\\s+(?:a\\s+)?(.+)$`, 'i'));
+  if (m) return { type: 'meal', date: dayFromWord(m[1], ref), title: m[2].replace(/[.!]+$/, '') };
+  m = t.match(new RegExp(`^(?:let'?s have\\s+|we'?re having\\s+|having\\s+)?(.+?)\\s+for\\s+(?:dinner|tea|supper)\\s*(?:on\\s+)?${DAY_RE}?\\s*[.!]?$`, 'i'));
+  if (m && m[1].split(/\s+/).length <= 6) return { type: 'meal', date: dayFromWord(m[2] || 'today', ref), title: m[1] };
+
+  m = t.match(/^(?:countdown(?: to)?|count down to)\s+(.+?)\s+(?:on\s+)?(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?$/i);
+  if (m) {
+    let y = m[4] ? +m[4] : new Date(ref).getFullYear();
+    if (y < 100) y += 2000;
+    let date = new Date(y, +m[3] - 1, +m[2]).getTime();
+    if (!m[4] && date < startOfDay(ref)) date = new Date(y + 1, +m[3] - 1, +m[2]).getTime();
+    return { type: 'countdown', title: capital(m[1]), date };
+  }
+  return null;
+}
+
+// Runs a parsed household command. Returns [main toast, sub toast].
+export function applyHome(cmd) {
+  snapshot();
+  if (cmd.type === 'shop') {
+    const added = addShopping(cmd.items);
+    save();
+    if (!added.length) return ['Already on the list', cmd.items.join(', ')];
+    return [`Added to the shopping list: ${added.join(', ')}`, `${items('shop').filter((x) => !x.done).length} things on the list now.`];
+  }
+  if (cmd.type === 'meal') {
+    const m = setMeal(cmd.date, cmd.title);
+    save();
+    const day = startOfDay(now()) === cmd.date ? 'tonight' : new Date(cmd.date).toLocaleDateString('en-GB', { weekday: 'long' });
+    return [`Dinner ${day}: ${m.title}`, 'It’s on the meal plan. Add ingredients from the Home tab.'];
+  }
+  if (cmd.type === 'countdown') {
+    store.state.items.push({ id: uid(), kind: 'countdown', title: cmd.title, date: cmd.date });
+    save();
+    const n = Math.round((cmd.date - startOfDay(now())) / DAY);
+    return [`Counting down to ${cmd.title}`, `${daysText(n)} to go.`];
+  }
+  return ['Done', ''];
+}
+
+// ---------- Nudges and rundown lines ----------
+export function homeNudges(personId, ref = now()) {
+  const out = [];
+  const h = new Date(ref).getHours();
+  for (const c of items('chore').filter((x) => x.who === personId && !choreDone(x, ref))) {
+    if (c.every === 'day' || new Date(ref).getDay() >= 5 || new Date(ref).getDay() === 0) {
+      out.push({ id: `chore-${c.id}-${ymd(ref)}`, tone: h >= 16 ? 'now' : 'soon', icon: 'check', title: c.title, detail: `${c.every === 'day' ? 'Today' : 'This week'} · ${c.stars || 1} star${(c.stars || 1) > 1 ? 's' : ''}`, link: 'home&chores', chore: c.id });
+    }
+  }
+  const person = store.person(personId);
+  if (person?.role === 'parent' && h >= 14 && !mealOn(ref)) {
+    out.push({ id: `meal-${ymd(ref)}`, tone: 'soon', icon: 'meal', title: 'Nothing planned for dinner', detail: 'Pick something in Home, Meals', link: 'home&meals' });
+  }
+  for (const c of countdowns(ref).filter((x) => x.days <= 7 && x.auto)) {
+    out.push({ id: `cd-${c.id}`, tone: 'soon', icon: 'gift', title: c.title, detail: `${daysText(c.days)}${c.days > 1 ? ' to go' : ''}. Time to sort a present?`, link: 'home&countdowns' });
+  }
+  return out;
+}
+
+export function homeRundownLines(personId, ref = now()) {
+  const lines = [];
+  const wl = weatherLine();
+  if (wl) lines.push(wl);
+  const meal = mealOn(ref);
+  if (meal) lines.push(`Dinner tonight is ${meal.title.toLowerCase()}.`);
+  const mine = items('chore').filter((x) => x.who === personId && !choreDone(x, ref));
+  if (mine.length) lines.push(`Your jobs: ${mine.map((x) => x.title.toLowerCase()).join(', ')}.`);
+  const soon = countdowns(ref).filter((c) => c.days > 0 && c.days <= 14)[0];
+  if (soon) lines.push(`${soon.days} day${soon.days > 1 ? 's' : ''} until ${soon.title}.`);
+  return lines;
+}
+
+// A snapshot of the household for the AI.
+export function homeContext() {
+  const t = now();
+  const lines = [];
+  const shop = items('shop').filter((x) => !x.done);
+  lines.push(`\nShopping list: ${shop.length ? shop.map((x) => x.text).join(', ') : '(empty)'}`);
+  const ws = mondayOf(t);
+  const meals = Array.from({ length: 14 }, (_, i) => addDays(ws, i)).map((d) => [d, mealOn(d)]).filter(([, m]) => m);
+  if (meals.length) lines.push(`Meal plan: ${meals.map(([d, m]) => `${new Date(d).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric' })} ${m.title}`).join('; ')}`);
+  const chores = items('chore');
+  if (chores.length) lines.push(`Chores: ${chores.map((c) => `${c.title} (${nameOf(c.who)}, every ${c.every}, ${choreDone(c, t) ? 'done' : 'not done yet'})`).join('; ')}`);
+  const cds = countdowns(t).slice(0, 5);
+  if (cds.length) lines.push(`Countdowns: ${cds.map((c) => `${c.title} in ${c.days} days`).join('; ')}`);
+  const w = weatherLine();
+  if (w) lines.push(w);
+  return lines.join('\n');
+}
+
+// ---------- The Home screen ----------
+const SUBTABS = [
+  { id: 'shopping', label: 'Shopping' },
+  { id: 'meals', label: 'Meals' },
+  { id: 'chores', label: 'Chores' },
+  { id: 'countdowns', label: 'Countdowns' },
+];
+
+export function renderHome(ui) {
+  const sub = SUBTABS.some((s) => s.id === ui.homeTab) ? ui.homeTab : 'shopping';
+  const counts = {
+    shopping: items('shop').filter((x) => !x.done).length,
+    chores: items('chore').filter((x) => x.who === store.state.meId && !choreDone(x)).length,
+  };
+  const tabs = `<div class="seg" role="tablist">${SUBTABS.map((s) => `
+    <button role="tab" data-action="home-tab" data-id="${s.id}" aria-selected="${sub === s.id}">${s.label}${counts[s.id] ? `<span class="badge">${counts[s.id]}</span>` : ''}</button>`).join('')}</div>`;
+  const body = { shopping: renderShopping, meals: () => renderMeals(ui), chores: renderChores, countdowns: renderCountdowns }[sub]();
+  return `${tabs}${body}
+    <a class="card list-item link-card" href="#family">${I.family}<span class="tx"><b>Family</b><span>People, good times, birthdays and the invite code</span></span><span class="chev">${I.right}</span></a>
+    <a class="card list-item link-card" href="#kitchen">${I.screen}<span class="tx"><b>Kitchen display</b><span>A big, glanceable screen for a tablet on the fridge</span></span><span class="chev">${I.right}</span></a>`;
+}
+
+function renderShopping() {
+  const list = items('shop');
+  const open = list.filter((x) => !x.done);
+  const done = list.filter((x) => x.done);
+  const groups = {};
+  for (const x of open) (groups[x.cat || 'Other'] ||= []).push(x);
+  const order = [...AISLES.map(([n]) => n), 'Other'].filter((n) => groups[n]);
+  const row = (x) => `<label class="check-row ${x.done ? 'done' : ''}">
+      <input type="checkbox" data-action="shop-toggle" data-id="${x.id}" ${x.done ? 'checked' : ''}>
+      <span class="tx"><b>${esc(x.text)}</b>${x.addedBy ? `<span>${esc(nameOf(x.addedBy))}</span>` : ''}</span>
+      <button type="button" class="icon-btn sm" data-action="shop-delete" data-id="${x.id}" aria-label="Remove ${esc(x.text)}">×</button>
+    </label>`;
+  return `
+    <form class="inline-add" data-form="shop-add" autocomplete="off">
+      <input name="text" placeholder="Add things, e.g. milk, eggs and bread" aria-label="Add to the shopping list">
+      <button class="btn primary sm" type="submit">${I.plus}Add</button>
+    </form>
+    ${open.length ? order.map((n) => `<div class="section"><h2>${esc(n)}</h2></div><div class="card list">${groups[n].map(row).join('')}</div>`).join('')
+      : '<div class="card empty">The list is empty. Type above, or say “we need milk” in the box below.</div>'}
+    ${done.length ? `<div class="section"><h2>In the trolley</h2><button class="link" data-action="shop-clear">Clear ${done.length}</button></div>
+      <div class="card list">${done.map(row).join('')}</div>` : ''}
+    <div class="row" style="margin-top:12px">
+      <button class="btn sm" data-action="shop-share">${I.share}Send the list</button>
+    </div>
+    <p class="hint">Sorted into aisles automatically. Anyone in the family can add to it, and it’s the same list on every phone.</p>`;
+}
+
+function renderMeals(ui) {
+  const t = now();
+  if (ui.mealWeek == null) ui.mealWeek = mondayOf(t);
+  const ws = ui.mealWeek;
+  const days = Array.from({ length: 7 }, (_, i) => addDays(ws, i));
+  const label = `${new Date(ws).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} to ${new Date(addDays(ws, 6)).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`;
+  const planned = days.filter((d) => mealOn(d)).length;
+  return `
+    <div class="week-nav">
+      <strong>${label}<small> · ${planned} of 7 planned</small></strong>
+      <div class="row">
+        <button class="icon-btn" data-action="meal-week" data-n="-1" aria-label="Previous week">${I.left}</button>
+        <button class="btn sm ghost" data-action="meal-week" data-n="0">This week</button>
+        <button class="icon-btn" data-action="meal-week" data-n="1" aria-label="Next week">${I.right}</button>
+      </div>
+    </div>
+    <div class="meals">
+      ${days.map((d) => {
+        const m = mealOn(d);
+        const isToday = startOfDay(t) === d;
+        const past = d < startOfDay(t);
+        return `<button class="meal ${isToday ? 'is-today' : ''} ${past ? 'past' : ''} ${m ? '' : 'empty'}" data-action="meal-open" data-day="${d}">
+          <span class="d"><small>${new Date(d).toLocaleDateString('en-GB', { weekday: 'short' })}</small><b>${new Date(d).getDate()}</b></span>
+          <span class="tx"><strong>${m ? esc(m.title) : 'Plan dinner'}</strong><span>${m ? (m.ingredients?.length ? `${m.ingredients.length} ingredients` : 'No ingredients listed') + ` · ${esc(nameOf(m.by))}` : 'Tap to choose'}</span></span>
+          ${isToday ? '<span class="pill">Tonight</span>' : ''}
+        </button>`;
+      }).join('')}
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button class="btn sm" data-action="meal-fill">${I.ask}Fill the gaps with ideas</button>
+      <button class="btn sm" data-action="meal-shop">${I.plus}Add this week’s ingredients to shopping</button>
+    </div>
+    <p class="hint">Or type <code>dinner Friday fish and chips</code> or <code>pizza for tea tonight</code> in the box below.</p>`;
+}
+
+function renderChores() {
+  const s = store.state;
+  const t = now();
+  const stars = starsThisWeek(t);
+  const kids = s.people.filter((p) => items('chore').some((c) => c.who === p.id) || stars[p.id]);
+  const max = Math.max(1, ...kids.map((p) => stars[p.id] || 0));
+  const board = kids.sort((a, b) => (stars[b.id] || 0) - (stars[a.id] || 0)).map((p, i) => `
+    <div class="star-row">${avatar(p.id, 'sm')}<span class="nm">${esc(p.name)}</span>
+      <span class="bar-track"><span class="bar-fill" style="--w:${((stars[p.id] || 0) / max) * 100}%;--c:${p.colour}"></span></span>
+      <b>${stars[p.id] || 0}${I.star}</b>${i === 0 && stars[p.id] ? '<span class="pill">Leading</span>' : ''}</div>`).join('');
+  const byPerson = {};
+  for (const c of items('chore')) (byPerson[c.who] ||= []).push(c);
+  return `
+    <div class="card stars">
+      <div class="eyebrow">Stars this week</div>
+      ${board || '<p class="hint">No chores yet.</p>'}
+      <p class="hint" style="margin:8px 0 0">Resets every Monday. Agree a prize for the winner.</p>
+    </div>
+    ${s.people.filter((p) => byPerson[p.id]).map((p) => `
+      <div class="section"><h2>${esc(p.name)}</h2></div>
+      <div class="card list">${byPerson[p.id].map((c) => {
+        const done = choreDone(c, t);
+        return `<label class="check-row ${done ? 'done' : ''}">
+          <input type="checkbox" data-action="chore-toggle" data-id="${c.id}" ${done ? 'checked' : ''}>
+          <span class="tx"><b>${esc(c.title)}</b><span>${c.every === 'day' ? 'Every day' : 'Once a week'} · ${c.stars || 1} star${(c.stars || 1) > 1 ? 's' : ''}</span></span>
+          <button type="button" class="icon-btn sm" data-action="chore-edit" data-id="${c.id}" aria-label="Edit ${esc(c.title)}">${I.dots}</button>
+        </label>`;
+      }).join('')}</div>`).join('')}
+    <div class="row" style="margin-top:12px">
+      <button class="btn sm" data-action="chore-add">${I.plus}Add a chore</button>
+      <button class="btn sm" data-action="chore-rotate">${I.rotate}Swap jobs round</button>
+    </div>`;
+}
+
+function renderCountdowns() {
+  const list = countdowns();
+  return `
+    <div class="cd-grid">
+      ${list.length ? list.map((c) => `
+        <div class="card cd ${c.days <= 7 ? 'soon' : ''}">
+          <div class="cd-n">${c.days === 0 ? '🎉' : c.days}</div>
+          <div class="cd-l">${c.days === 0 ? 'It’s today' : c.days === 1 ? 'day to go' : 'days to go'}</div>
+          <b>${esc(c.title)}</b>
+          <span>${new Date(c.date).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' })}</span>
+          ${c.auto ? '<small>From the family birthdays</small>' : `<button class="icon-btn sm" data-action="cd-delete" data-id="${c.id}" aria-label="Remove">×</button>`}
+        </div>`).join('') : '<div class="card empty">No countdowns yet.</div>'}
+    </div>
+    <form class="inline-add" data-form="cd-add" autocomplete="off" style="margin-top:14px">
+      <input name="title" placeholder="What are you counting down to?" aria-label="Countdown name" required>
+      <input name="date" type="date" aria-label="Date" required>
+      <button class="btn primary sm" type="submit">${I.plus}Add</button>
+    </form>
+    <p class="hint">Birthdays from the Family page show up here automatically. You can also type <code>countdown to ski trip 14/2</code>.</p>`;
+}
+
+// ---------- Kitchen display ----------
+export function renderKitchen() {
+  const s = store.state;
+  const t = now();
+  const d0 = startOfDay(t);
+  const todays = eventsFor('all', d0, d0 + DAY);
+  const tomorrow = eventsFor('all', d0 + DAY, d0 + 2 * DAY);
+  const meal = mealOn(t);
+  const shop = items('shop').filter((x) => !x.done);
+  const chores = items('chore').filter((c) => !choreDone(c, t) && c.every === 'day');
+  const cds = countdowns(t).slice(0, 3);
+  const waiting = s.relays.filter((r) => r.status === 'delivered' && !r.self);
+  const ev = (e) => `<div class="k-ev ${e.end < t ? 'past' : ''}" style="--c:${e.people.includes('all') ? 'var(--accent)' : store.person(e.people[0])?.colour}">
+      <span class="k-t">${e.allDay ? 'All day' : fmtTime(e.start)}</span><span class="k-x"><b>${esc(e.title)}</b><small>${esc(whoLabel(e))}</small></span></div>`;
+  return `
+  <div class="kitchen">
+    <header class="k-head">
+      <div><div class="k-clock" id="kClock">${fmtTime(t)}</div><div class="k-date">${new Date(t).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</div></div>
+      ${weatherCard({ big: true })}
+      <a class="btn sm k-exit" href="#home">Exit</a>
+    </header>
+    <div class="k-grid">
+      <section class="k-card k-today"><h3>Today</h3>${todays.length ? todays.map(ev).join('') : '<p class="k-empty">Nothing on today.</p>'}
+        ${tomorrow.length ? `<h4>Tomorrow</h4>${tomorrow.slice(0, 4).map(ev).join('')}` : ''}</section>
+      <section class="k-card"><h3>Dinner tonight</h3><p class="k-big">${meal ? esc(meal.title) : 'Not planned yet'}</p>
+        <h4>This week</h4>${Array.from({ length: 6 }, (_, i) => addDays(d0, i + 1)).map((d) => `<div class="k-li"><span>${new Date(d).toLocaleDateString('en-GB', { weekday: 'short' })}</span>${esc(mealOn(d)?.title || '–')}</div>`).join('')}</section>
+      <section class="k-card"><h3>Shopping <span>${shop.length}</span></h3>${shop.slice(0, 10).map((x) => `<div class="k-li">${esc(x.text)}</div>`).join('') || '<p class="k-empty">Nothing needed.</p>'}${shop.length > 10 ? `<p class="k-empty">and ${shop.length - 10} more</p>` : ''}</section>
+      <section class="k-card"><h3>Jobs today</h3>${chores.map((c) => `<div class="k-li">${avatar(c.who, 'sm')}${esc(c.title)}</div>`).join('') || '<p class="k-empty">All done. Nice.</p>'}
+        ${waiting.length ? `<h4>Messages waiting</h4>${waiting.slice(0, 4).map((r) => `<div class="k-li">${avatar(r.to, 'sm')}for ${esc(nameOf(r.to))} from ${esc(nameOf(r.from))}</div>`).join('')}` : ''}</section>
+      <section class="k-card k-cds">${cds.map((c) => `<div class="k-cd"><b>${c.days}</b><span>${c.days === 1 ? 'day' : 'days'} until<br>${esc(c.title)}</span></div>`).join('')}</section>
+    </div>
+  </div>`;
+}
+
+let kTimer = null;
+export function startKitchenClock() {
+  clearInterval(kTimer);
+  kTimer = setInterval(() => {
+    const el = $('#kClock');
+    if (!el) { clearInterval(kTimer); return; }
+    el.textContent = fmtTime(now());
+  }, 5000);
+}
+
+// ---------- Today screen extras ----------
+export function todayExtras() {
+  const t = now();
+  const meal = mealOn(t);
+  const shop = items('shop').filter((x) => !x.done).length;
+  const cd = countdowns(t)[0];
+  return `
+    ${weatherCard()}
+    <div class="glance">
+      <a href="#home&meals" class="card g">${I.meal}<span><small>Dinner tonight</small><b>${meal ? esc(meal.title) : 'Not planned'}</b></span></a>
+      <a href="#home&shopping" class="card g">${I.cart}<span><small>Shopping list</small><b>${shop} thing${shop === 1 ? '' : 's'}</b></span></a>
+      ${cd ? `<a href="#home&countdowns" class="card g">${I.gift}<span><small>${esc(cd.title)}</small><b>${daysText(cd.days)}${cd.days > 1 ? ' to go' : ''}</b></span></a>` : ''}
+    </div>`;
+}
+
+// ---------- Calendar files (.ics) ----------
+const icsEsc = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/([,;])/g, '\\$1');
+const icsStamp = (ms) => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+const icsDate = (ms) => ymd(ms).replace(/-/g, '');
+
+export function exportIcs() {
+  const s = store.state;
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Family OS//EN', 'CALSCALE:GREGORIAN', `X-WR-CALNAME:${icsEsc(s.family?.name || 'Family OS')}`];
+  for (const e of s.events) {
+    lines.push('BEGIN:VEVENT', `UID:${e.id}@familyos`, `DTSTAMP:${icsStamp(Date.now())}`);
+    if (e.allDay) lines.push(`DTSTART;VALUE=DATE:${icsDate(e.start)}`, `DTEND;VALUE=DATE:${icsDate(e.end)}`);
+    else lines.push(`DTSTART:${icsStamp(e.start)}`, `DTEND:${icsStamp(e.end)}`);
+    lines.push(`SUMMARY:${icsEsc(e.title)}`, `DESCRIPTION:${icsEsc(`For ${whoLabel(e)}`)}`);
+    if (e.location) lines.push(`LOCATION:${icsEsc(e.location)}`);
+    lines.push('END:VEVENT');
+  }
+  lines.push('END:VCALENDAR');
+  const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'family-os.ics';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  toast('Calendar downloaded', 'Open the file to add it to Apple, Google or Outlook calendar.');
+}
+
+function parseIcsDate(v, params) {
+  const m = v.match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})?(Z)?)?/);
+  if (!m) return null;
+  const allDay = /VALUE=DATE/.test(params) || !m[4];
+  if (allDay) return { ms: new Date(+m[1], +m[2] - 1, +m[3]).getTime(), allDay: true };
+  if (m[7]) return { ms: Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)), allDay: false };
+  return { ms: new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)).getTime(), allDay: false };
+}
+
+export function parseIcs(text) {
+  const unfolded = text.replace(/\r?\n[ \t]/g, '');
+  const out = [];
+  for (const block of unfolded.split('BEGIN:VEVENT').slice(1)) {
+    const body = block.split('END:VEVENT')[0];
+    const get = (name) => {
+      const m = body.match(new RegExp(`^${name}((?:;[^:\\n]*)?):(.*)$`, 'm'));
+      return m ? { params: m[1], value: m[2].trim() } : null;
+    };
+    const sum = get('SUMMARY'); const st = get('DTSTART'); const en = get('DTEND'); const loc = get('LOCATION');
+    if (!sum || !st) continue;
+    const s = parseIcsDate(st.value, st.params);
+    if (!s) continue;
+    const e = en ? parseIcsDate(en.value, en.params) : null;
+    const unesc = (x) => x.replace(/\\n/gi, ' ').replace(/\\([,;\\])/g, '$1');
+    out.push({
+      title: unesc(sum.value).slice(0, 120), start: s.ms, allDay: s.allDay,
+      end: e?.ms > s.ms ? e.ms : s.ms + (s.allDay ? DAY : 3600e3), location: loc ? unesc(loc.value) : '',
+    });
+  }
+  return out;
+}
+
+function icsSheet() {
+  openSheet(`
+    <h2>Import a calendar</h2>
+    <p class="sub">School term dates, club fixtures or a work calendar. Choose a .ics file and pick who it’s for.</p>
+    <form data-form="ics-import">
+      <div class="field"><label for="icsFile">Calendar file (.ics)</label><input id="icsFile" name="file" type="file" accept=".ics,text/calendar" required></div>
+      <div class="field"><label for="icsWho">Who is it for?</label>
+        <select id="icsWho" name="who"><option value="all">Everyone</option>${store.state.people.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></div>
+      <div class="field"><label><input type="checkbox" name="future" checked> Only things from today onwards</label></div>
+      <div class="row end"><button type="button" class="btn ghost" data-action="close">Cancel</button><button class="btn primary" type="submit">Import</button></div>
+    </form>`);
+}
+
+// ---------- Sheets ----------
+function mealSheet(dayMs) {
+  const m = mealOn(dayMs);
+  const label = new Date(dayMs).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+  openSheet(`
+    <h2>Dinner, ${esc(label)}</h2>
+    <form data-form="meal" data-day="${dayMs}">
+      <div class="field"><label for="mealTitle">What’s for dinner?</label><input id="mealTitle" name="title" value="${esc(m?.title || '')}" placeholder="e.g. Chicken curry" list="mealIdeas"></div>
+      <datalist id="mealIdeas">${MEAL_IDEAS.map(([n]) => `<option value="${esc(n)}">`).join('')}</datalist>
+      <div class="field"><label for="mealIng">Ingredients (separate with commas)</label><textarea id="mealIng" name="ingredients" rows="3" placeholder="Leave empty to fill in from ideas">${esc((m?.ingredients || []).join(', '))}</textarea></div>
+      <div class="row end">
+        ${m ? '<button type="button" class="btn danger" data-action="meal-clear">Clear</button>' : ''}
+        ${m?.ingredients?.length ? `<button type="button" class="btn" data-action="meal-to-shop" data-id="${m.id}">${I.cart}To shopping</button>` : ''}
+        <button class="btn primary" type="submit">Save</button>
+      </div>
+    </form>`);
+}
+
+function choreSheet(id) {
+  const c = id ? items('chore').find((x) => x.id === id) : null;
+  openSheet(`
+    <h2>${c ? 'Edit chore' : 'Add a chore'}</h2>
+    <form data-form="chore" data-id="${c?.id || ''}">
+      <div class="field"><label for="chTitle">Job</label><input id="chTitle" name="title" value="${esc(c?.title || '')}" placeholder="e.g. Feed the cat" required></div>
+      <div class="field"><label for="chWho">Whose job?</label><select id="chWho" name="who">${store.state.people.map((p) => `<option value="${esc(p.id)}" ${c?.who === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
+      <div class="field"><label for="chEvery">How often?</label><select id="chEvery" name="every"><option value="day" ${c?.every === 'day' ? 'selected' : ''}>Every day</option><option value="week" ${c?.every !== 'day' ? 'selected' : ''}>Once a week</option></select></div>
+      <div class="field"><label for="chStars">Stars when done</label><input id="chStars" name="stars" type="number" min="1" max="5" value="${c?.stars || 1}"></div>
+      <div class="row end">
+        ${c ? `<button type="button" class="btn danger" data-action="chore-delete" data-id="${c.id}">Delete</button>` : ''}
+        <button type="button" class="btn ghost" data-action="close">Cancel</button>
+        <button class="btn primary" type="submit">Save</button>
+      </div>
+    </form>`);
+}
+
+function placeSheet() {
+  const p = store.state.prefs.weatherPlace;
+  openSheet(`
+    <h2>Weather</h2>
+    <p class="sub">Family OS checks the forecast for your town each morning and mentions rain, ice or sun in the rundown. It uses Open-Meteo, which is free and needs no account.</p>
+    <form data-form="wx-place">
+      <div class="field"><label for="wxName">Town or city</label><input id="wxName" name="place" value="${esc(p?.name || '')}" placeholder="e.g. Exeter" required></div>
+      <div class="row end"><button type="button" class="btn ghost" data-action="close">Cancel</button><button class="btn primary" type="submit">Save</button></div>
+    </form>`);
+}
+
+// ---------- Clicks and forms ----------
+// Returns true if it handled the action.
+export function homeClick(a, el, id, ui) {
+  const s = store.state;
+  const find = () => s.items.find((x) => x.id === id);
+  switch (a) {
+    case 'home-tab': ui.homeTab = id; history.replaceState(null, '', `#home&${id}`); rerender(); return true;
+    case 'shop-toggle': { const x = find(); if (x) { x.done = !x.done; save(); } return true; }
+    case 'shop-delete': snapshot(); s.items = s.items.filter((x) => x.id !== id); save(); toast('Removed', '', { undo: true }); return true;
+    case 'shop-clear': snapshot(); s.items = s.items.filter((x) => !(x.kind === 'shop' && x.done)); save(); toast('Cleared the ticked things', '', { undo: true }); return true;
+    case 'shop-share': {
+      const open = items('shop').filter((x) => !x.done);
+      const text = `Shopping list (${open.length}):\n${open.map((x) => `• ${x.text}`).join('\n')}`;
+      if (navigator.share) navigator.share({ title: 'Shopping list', text }).catch(() => {});
+      else navigator.clipboard?.writeText(text).then(() => toast('List copied', 'Paste it into a message.'), () => toast('Couldn’t copy'));
+      return true;
+    }
+    case 'meal-week': {
+      const n = +el.dataset.n;
+      ui.mealWeek = n === 0 ? mondayOf(now()) : addDays(ui.mealWeek ?? mondayOf(now()), n * 7);
+      rerender(); return true;
+    }
+    case 'meal-open': mealSheet(+el.dataset.day); return true;
+    case 'meal-clear': {
+      const day = +el.closest('form').dataset.day;
+      snapshot(); setMeal(day, ''); forceCloseSheet(); save(); toast('Cleared', '', { undo: true }); return true;
+    }
+    case 'meal-to-shop': {
+      const m = find();
+      const added = addShopping(m?.ingredients || []);
+      forceCloseSheet(); save();
+      toast(added.length ? `Added ${added.length} to shopping` : 'Already on the list', added.join(', '));
+      return true;
+    }
+    case 'meal-fill': {
+      snapshot();
+      const ws = ui.mealWeek ?? mondayOf(now());
+      const used = new Set(items('meal').map((m) => m.title));
+      const ideas = MEAL_IDEAS.filter(([n]) => !used.has(n)).sort(() => Math.random() - 0.5);
+      let n = 0;
+      for (let i = 0; i < 7; i++) {
+        const d = addDays(ws, i);
+        if (d < startOfDay(now()) || mealOn(d) || !ideas.length) continue;
+        const [title, ing] = ideas.shift();
+        setMeal(d, title, ing.split(/\s*,\s*/));
+        n++;
+      }
+      save();
+      toast(n ? `Planned ${n} dinner${n > 1 ? 's' : ''}` : 'Nothing to fill', n ? 'Tap any day to change it.' : 'Every day left this week has a plan.', { undo: !!n });
+      return true;
+    }
+    case 'meal-shop': {
+      const ws = ui.mealWeek ?? mondayOf(now());
+      const all = [];
+      for (let i = 0; i < 7; i++) { const d = addDays(ws, i); if (d >= startOfDay(now())) all.push(...(mealOn(d)?.ingredients || [])); }
+      snapshot();
+      const added = addShopping(all);
+      save();
+      toast(added.length ? `Added ${added.length} ingredients to shopping` : 'Everything’s already on the list', added.slice(0, 6).join(', '), { undo: !!added.length });
+      return true;
+    }
+    case 'chore-toggle': {
+      const c = find();
+      if (!c) return true;
+      const today = ymd(now());
+      if (choreDone(c)) {
+        const ws = c.every === 'day' ? today : ymd(mondayOf(now()));
+        c.log = c.log.filter((l) => l.date < ws);
+        save();
+      } else {
+        c.log.push({ date: today, by: s.meId });
+        c.log = c.log.slice(-60);
+        save();
+        toast(`${c.stars || 1} star${(c.stars || 1) > 1 ? 's' : ''} for ${nameOf(s.meId)}`, `${c.title}: done.`);
+      }
+      return true;
+    }
+    case 'chore-add': choreSheet(null); return true;
+    case 'chore-edit': el.closest('label')?.querySelector('input')?.blur(); choreSheet(id); return true;
+    case 'chore-delete': snapshot(); s.items = s.items.filter((x) => x.id !== id); forceCloseSheet(); save(); toast('Chore removed', '', { undo: true }); return true;
+    case 'chore-rotate': {
+      const chores = items('chore');
+      const pool = [...new Set(chores.map((c) => c.who))].filter((p) => store.person(p)?.role === 'child');
+      if (pool.length < 2) { toast('Need two or more children with chores to swap'); return true; }
+      snapshot();
+      for (const c of chores) {
+        const i = pool.indexOf(c.who);
+        if (i >= 0) c.who = pool[(i + 1) % pool.length];
+      }
+      save();
+      toast('Jobs swapped round', pool.map((p) => nameOf(p)).join(' → '), { undo: true });
+      return true;
+    }
+    case 'cd-delete': snapshot(); s.items = s.items.filter((x) => x.id !== id); save(); toast('Removed', '', { undo: true }); return true;
+    case 'wx-place': placeSheet(); return true;
+    case 'ics-export': exportIcs(); return true;
+    case 'ics-import': icsSheet(); return true;
+    default: return false;
+  }
+}
+
+export function homeSubmit(form, kind) {
+  const s = store.state;
+  if (kind === 'shop-add') {
+    const text = form.text.value.trim();
+    if (!text) return true;
+    snapshot();
+    const added = addShopping(splitList(text));
+    form.text.value = '';
+    save();
+    setTimeout(() => $('.inline-add input')?.focus(), 0);
+    if (!added.length) toast('Already on the list');
+    return true;
+  }
+  if (kind === 'meal') {
+    const day = +form.dataset.day;
+    const title = form.title.value.trim();
+    let ing = form.ingredients.value.split(/\s*,\s*/).map((x) => x.trim()).filter(Boolean);
+    if (!ing.length) {
+      const idea = MEAL_IDEAS.find(([n]) => n.toLowerCase() === title.toLowerCase());
+      if (idea) ing = idea[1].split(/\s*,\s*/);
+    }
+    snapshot();
+    setMeal(day, title, ing);
+    forceCloseSheet(); save();
+    return true;
+  }
+  if (kind === 'chore') {
+    const title = form.title.value.trim();
+    if (!title) return true;
+    snapshot();
+    const data = { title: capital(title), who: form.who.value, every: form.every.value, stars: Math.max(1, Math.min(5, +form.stars.value || 1)) };
+    const c = form.dataset.id && s.items.find((x) => x.id === form.dataset.id);
+    if (c) Object.assign(c, data); else s.items.push({ id: uid(), kind: 'chore', log: [], ...data });
+    forceCloseSheet(); save(); toast('Saved', '', { undo: true });
+    return true;
+  }
+  if (kind === 'cd-add') {
+    const date = fromYmd(form.date.value);
+    if (!form.title.value.trim() || isNaN(date)) return true;
+    snapshot();
+    s.items.push({ id: uid(), kind: 'countdown', title: capital(form.title.value.trim()).slice(0, 60), date });
+    save();
+    return true;
+  }
+  if (kind === 'wx-place') {
+    const name = form.place.value.trim();
+    findPlace(name).then((p) => {
+      s.prefs.weatherPlace = p;
+      wx = null;
+      localStorage.removeItem(WX_KEY);
+      store.save(); forceCloseSheet(); rerender();
+      toast(`Weather set to ${p.name}`, p.region);
+    }).catch((e) => toast('Couldn’t find that place', e.message));
+    return true;
+  }
+  if (kind === 'ics-import') {
+    const file = form.file.files[0];
+    if (!file) return true;
+    file.text().then((text) => {
+      let list = parseIcs(text);
+      if (form.future.checked) list = list.filter((e) => e.end >= startOfDay(now()));
+      if (!list.length) { toast('No events found in that file'); return; }
+      snapshot();
+      const have = new Set(s.events.map((e) => `${e.title.toLowerCase()}|${e.start}`));
+      let n = 0;
+      for (const e of list.slice(0, 500)) {
+        if (have.has(`${e.title.toLowerCase()}|${e.start}`)) continue;
+        s.events.push({ id: uid(), ...e, people: [form.who.value], source: 'import', createdBy: s.meId });
+        n++;
+      }
+      forceCloseSheet(); save();
+      toast(`Imported ${n} event${n === 1 ? '' : 's'}`, n < list.length ? `${list.length - n} were already in the calendar.` : '', { undo: true });
+    }).catch((e) => toast('Couldn’t read that file', e.message));
+    return true;
+  }
+  return false;
+}

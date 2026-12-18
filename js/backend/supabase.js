@@ -50,6 +50,14 @@ const TABLES = {
       source: r.source, created: ms(r.created_at),
     }),
   },
+  // Shopping, meals, chores and countdowns share one flexible table.
+  items: {
+    toRow: (x, fid) => {
+      const { id, kind, ...data } = x;
+      return { family_id: fid, id, kind, data };
+    },
+    fromRow: (r) => ({ ...(r.data || {}), id: r.id, kind: r.kind }),
+  },
 };
 
 export async function createSupabaseBackend(config) {
@@ -60,7 +68,7 @@ export async function createSupabaseBackend(config) {
 
   let familyId = null;
   let userId = null;
-  const saved = { people: new Map(), events: new Map(), relays: new Map(), memories: new Map() };
+  const saved = { people: new Map(), events: new Map(), relays: new Map(), memories: new Map(), items: new Map() };
   const savedChat = new Set();
   let savedPrefs = '';
   let savedFamilyName = '';
@@ -84,7 +92,7 @@ export async function createSupabaseBackend(config) {
     if (!state || !familyId) return;
 
     for (const table of Object.keys(TABLES)) {
-      const now = new Map(state[table].map((r) => [r.id, TABLES[table].toRow(r, familyId)]));
+      const now = new Map((state[table] || []).map((r) => [r.id, TABLES[table].toRow(r, familyId)]));
       const changed = [];
       for (const [id, row] of now) {
         const json = JSON.stringify(row);
@@ -204,12 +212,15 @@ export async function createSupabaseBackend(config) {
       familyId = profile.family_id;
 
       const q = (t) => sb.from(t).select('*').eq('family_id', familyId);
-      const [fam, people, events, relays, memories, chat] = await Promise.all([
+      const [fam, people, events, relays, memories, chat, items] = await Promise.all([
         sb.from('families').select('*').eq('id', familyId).single(),
         q('people'), q('events'), q('relays'), q('memories'),
         sb.from('assistant_messages').select('*').eq('user_id', user.id).order('created_at', { ascending: true }).limit(200),
+        q('items'),
       ]);
       for (const r of [fam, people, events, relays, memories, chat]) fail(r.error);
+      // The items table arrives with migration 0002; carry on without it if it isn't there yet.
+      if (items.error) console.warn('Lists unavailable until migration 0002 is run', items.error);
 
       const out = {
         user: publicUser(user),
@@ -218,6 +229,7 @@ export async function createSupabaseBackend(config) {
         events: events.data.map(TABLES.events.fromRow),
         relays: relays.data.map(TABLES.relays.fromRow),
         memories: memories.data.map(TABLES.memories.fromRow),
+        items: (items.data || []).map(TABLES.items.fromRow),
         chat: chat.data.map((m) => ({ id: m.id, role: m.role, text: m.text, actions: m.actions, at: ms(m.created_at) })),
         personId: profile.person_id,
         prefs: profile.prefs || {},
@@ -238,7 +250,7 @@ export async function createSupabaseBackend(config) {
         const d = demoData(now);
         for (const t of Object.keys(TABLES)) {
           saved[t] = new Map();
-          if (d[t].length) {
+          if (d[t]?.length) {
             const { error: e2 } = await sb.from(t).insert(d[t].map((r) => TABLES[t].toRow(r, familyId)));
             fail(e2);
           }
@@ -299,7 +311,7 @@ export async function createSupabaseBackend(config) {
         }, 800);
       };
       const ch = sb.channel(`family-${familyId}`);
-      for (const table of ['people', 'events', 'relays', 'memories', 'families']) {
+      for (const table of ['people', 'events', 'relays', 'memories', 'items', 'families']) {
         ch.on('postgres_changes', { event: '*', schema: 'public', table, filter: table === 'families' ? `id=eq.${familyId}` : `family_id=eq.${familyId}` }, reload);
       }
       ch.subscribe();

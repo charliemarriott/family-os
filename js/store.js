@@ -100,8 +100,45 @@ export function demoData(now) {
     { id: uid(), about: 'charlie', text: 'Charlie’s term ends mid-December; exams in January.', private: false, ownerPerson: 'charlie', source: 'user', created: at(-3, 20, 0) },
   ];
 
-  return { people: demoPeople(), events, relays, memories };
+  return { people: demoPeople(), events, relays, memories, items: demoItems(now) };
 }
+
+// Shopping, meals, chores and countdowns for the demo family. All made up.
+export function demoItems(now) {
+  const d0 = startOfDay(now);
+  const day = (n) => { const d = new Date(d0); d.setDate(d.getDate() + n); return d; };
+  const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const shop = (text, cat, addedBy, done = false) => ({ id: uid(), kind: 'shop', text, cat, done, addedBy, created: now - Math.random() * 2 * DAY_MS });
+  const meal = (n, title, ingredients = [], by = 'mum') => ({ id: uid(), kind: 'meal', date: ymd(day(n)), title, ingredients, by });
+  const chore = (title, who, every, stars, doneDaysAgo = []) => ({
+    id: uid(), kind: 'chore', title, who, every, stars,
+    log: doneDaysAgo.map((n) => ({ date: ymd(day(-n)), by: who })),
+  });
+  const yr = new Date(now).getFullYear();
+  let xmas = new Date(yr, 11, 25).getTime();
+  if (xmas < d0) xmas = new Date(yr + 1, 11, 25).getTime();
+  return [
+    shop('Milk', 'Fridge', 'mum'), shop('Eggs', 'Fridge', 'dad'), shop('Sourdough loaf', 'Bakery', 'mum'),
+    shop('Bananas', 'Fruit & veg', 'monty'), shop('Bin bags', 'Household', 'mum'), shop('Toothpaste', 'Health', 'harry'),
+    shop('Pasta', 'Cupboard', 'dad', true), shop('Wrapping paper', 'Household', 'charlie'),
+    meal(0, 'Spaghetti bolognese', ['Mince', 'Spaghetti', 'Chopped tomatoes', 'Onion', 'Parmesan']),
+    meal(1, 'Fajitas', ['Chicken', 'Peppers', 'Wraps', 'Sour cream'], 'dad'),
+    meal(2, 'Fish pie', ['Fish pie mix', 'Potatoes', 'Peas']),
+    meal(4, 'Takeaway night', [], 'harry'),
+    meal(5, 'Roast chicken', ['Chicken', 'Potatoes', 'Carrots', 'Gravy granules'], 'dad'),
+    chore('Take the bins out', 'harry', 'week', 3, [6]),
+    chore('Empty the dishwasher', 'monty', 'day', 1, [1, 2, 3]),
+    chore('Lay the table', 'monty', 'day', 1, [0, 1]),
+    chore('Hoover the stairs', 'harry', 'week', 2, []),
+    chore('Water the plants', 'dad', 'week', 1, [2]),
+    chore('Tidy your room', 'charlie', 'week', 2, []),
+    { id: uid(), kind: 'countdown', title: 'Christmas', date: xmas },
+    { id: uid(), kind: 'countdown', title: 'Half-term break', date: day(54).getTime() },
+    { id: uid(), kind: 'countdown', title: 'Summer holiday', date: day(200).getTime() },
+  ];
+}
+
+const DAY_MS = 864e5;
 
 // Settings that only belong to this browser (not synced).
 function loadDevice() {
@@ -127,6 +164,7 @@ export const store = {
       events: loaded.events || [],
       relays: loaded.relays || [],
       memories: loaded.memories || [],
+      items: loaded.items || [],
       chat: loaded.chat || [],
       user: loaded.user,
       myPersonId: loaded.personId || null,
@@ -153,7 +191,7 @@ export const store = {
   // Replace shared data after someone else changed it.
   applyRemote(loaded) {
     if (!this.state) return;
-    for (const k of ['family', 'people', 'events', 'relays', 'memories']) {
+    for (const k of ['family', 'people', 'events', 'relays', 'memories', 'items']) {
       if (loaded[k]) this.state[k] = loaded[k];
     }
     this.listeners.forEach((fn) => fn());
@@ -169,8 +207,8 @@ export const store = {
 
   // Undo support: a copy of the shared data, restored with restore().
   snapshot() {
-    const { people, events, relays, memories, chat } = this.state;
-    return JSON.stringify({ people, events, relays, memories, chat });
+    const { people, events, relays, memories, items, chat } = this.state;
+    return JSON.stringify({ people, events, relays, memories, items, chat });
   },
 
   restore(snap) {

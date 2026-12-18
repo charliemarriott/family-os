@@ -153,6 +153,7 @@ export function createLocalBackend() {
         people: fam.people,
         events: fam.events,
         relays: fam.relays,
+        items: fam.items || [],
         // Private memories only show to whoever saved them.
         memories: fam.memories.filter((m) => !m.private || m.ownerUser === me.id),
         chat: u.chat || [],
@@ -164,7 +165,7 @@ export function createLocalBackend() {
     async createFamily({ name, seedDemo, now }) {
       const me = currentUser();
       const id = uid();
-      const data = seedDemo ? demoData(now) : { people: [], events: [], relays: [], memories: [] };
+      const data = seedDemo ? demoData(now) : { people: [], events: [], relays: [], memories: [], items: [] };
       const fam = { family: { id, name: name || 'Our family', inviteCode: inviteCode(), createdBy: me.id }, ...data };
       write(K.family(id), fam);
       const u = read(K.user(me.id), {});
@@ -236,6 +237,7 @@ export function createLocalBackend() {
         people: state.people,
         events: state.events,
         relays: state.relays,
+        items: state.items || [],
         memories: [...hidden, ...state.memories],
       });
       const u = read(K.user(me.id), {});

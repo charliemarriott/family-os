@@ -64,6 +64,8 @@ using it. Supabase emails a warning first, and you wake it with one click
 1. In the left menu click **SQL Editor**, then **New query**.
 2. Open `supabase/migrations/0001_family_os.sql` from this repository, copy
    all of it, paste it in, and click **Run**. It should say "Success. No rows returned".
+3. Do the same with `supabase/migrations/0002_items.sql` (the shopping list,
+   meal plan, chores and countdowns).
 
 That makes the tables (families, people, events, messages, memories, assistant
 chats) and the security rules that keep each family's data to itself, and private
@@ -71,7 +73,7 @@ memories and chats to their owner.
 
 ### 2.3 Tell Supabase where the website is
 1. Left menu: **Authentication**, then **URL Configuration**.
-2. **Site URL**: `https://charliemarriott.github.io/family-os/`
+2. **Site URL**: your Vercel address, e.g. `https://family-os.vercel.app/app.html` (or the GitHub Pages one, `https://charliemarriott.github.io/family-os/app.html`)
 3. Under **Redirect URLs** click **Add URL** and add the same address, plus
    `http://localhost:8000/` if you'll test on a laptop. Save.
 
@@ -146,4 +148,5 @@ family's invite code (shown in Family) and picks who they are.
 | `js/backend/supabase.js` | Online mode: real accounts, the database, live updates. |
 | `js/ai.js` | The assistant: what it knows, what it can do, free-models-only rule. |
 | `supabase/migrations/0001_family_os.sql` | Database tables and security rules. |
+| `supabase/migrations/0002_items.sql` | Shopping, meals, chores and countdowns. |
 | `supabase/functions/ai/index.ts` | The server part that holds the OpenRouter key. |

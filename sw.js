@@ -1,10 +1,10 @@
 // Family OS service worker: keeps a copy of the app on the phone so it opens
 // instantly and still works with no signal. Bump VERSION when files change.
-const VERSION = 'familyos-v2';
+const VERSION = 'familyos-v3';
 const FILES = [
-  './', './index.html', './css/app.css',
+  './app.html', './css/app.css',
   './js/app.js', './js/brain.js', './js/parser.js', './js/store.js', './js/ui.js', './js/auth.js', './js/ai.js', './js/config.js',
-  './js/backend/index.js', './js/backend/local.js',
+  './js/home.js', './js/backend/index.js', './js/backend/local.js',
   './manifest.webmanifest', './icons/favicon.svg', './icons/icon-192.png', './icons/apple-touch-icon.png',
 ];
 
@@ -30,7 +30,7 @@ self.addEventListener('fetch', (e) => {
         caches.open(VERSION).then((c) => c.put(e.request, copy));
         return res;
       })
-      .catch(() => caches.match(e.request, { ignoreSearch: true }).then((r) => r || caches.match('./index.html')))
+      .catch(() => caches.match(e.request, { ignoreSearch: true }).then((r) => r || caches.match('./app.html')))
   );
 });
 
@@ -39,7 +39,7 @@ self.addEventListener('notificationclick', (e) => {
   e.waitUntil(
     self.clients.matchAll({ type: 'window' }).then((list) => {
       const open = list.find((c) => 'focus' in c);
-      return open ? open.focus() : self.clients.openWindow('./#today');
+      return open ? open.focus() : self.clients.openWindow('./app.html#today');
     })
   );
 });

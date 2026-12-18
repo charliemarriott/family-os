@@ -3,64 +3,189 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Family OS</title>
-  <meta name="description" content="One place for the family's calendar, messages and reminders.">
-
-  <!-- Makes it behave like an app when added to the iPhone home screen -->
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="apple-mobile-web-app-title" content="Family OS">
-  <meta name="format-detection" content="telephone=no">
+  <title>Family OS: the household that runs itself</title>
+  <meta name="description" content="A calm family assistant for the calendar, messages at good moments, shopping, meals, chores and a kitchen display. Try the live demo.">
+  <meta property="og:title" content="Family OS">
+  <meta property="og:description" content="One family agent that takes the logistics off Mum's plate. Try the live demo.">
+  <meta property="og:image" content="icons/icon-512.png">
   <meta name="theme-color" content="#F5F2EC" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#151412" media="(prefers-color-scheme: dark)">
-  <link rel="manifest" href="manifest.webmanifest">
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
-  <link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192">
-
-  <link rel="stylesheet" href="css/app.css">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="css/site.css">
 </head>
 <body>
-  <div class="app" id="app">
-    <aside class="sidebar" aria-label="Main">
-      <div class="brand">
-        <img src="icons/favicon.svg" alt="" width="32" height="32">
-        <span>Family OS</span>
+  <header class="nav">
+    <a class="wordmark" href="#top"><img src="icons/favicon.svg" alt="" width="28" height="28">Family OS</a>
+    <nav aria-label="Page">
+      <a href="#exhibits">Exhibits</a>
+      <a href="#playground">Try the brain</a>
+      <a href="#moments">Good moments</a>
+      <a href="#built">How it’s built</a>
+    </nav>
+    <a class="btn solid" href="app.html">Open the app</a>
+  </header>
+
+  <main id="top">
+    <!-- ============ Hero ============ -->
+    <section class="hero">
+      <div class="hero-text">
+        <p class="kicker reveal">An exhibition in one household · v3</p>
+        <h1 class="reveal">The household<br>that <em>runs itself.</em></h1>
+        <p class="lede reveal">Family OS is one calm assistant for the whole family. It keeps the calendar, passes messages on at the right moment, plans dinner, writes the shopping list, chases the chores and tells everyone what their day looks like. Nobody fills in forms. You just say things.</p>
+        <div class="hero-cta reveal">
+          <a class="btn solid lg" href="app.html?demo">Try the live demo</a>
+          <a class="btn line lg" href="#exhibits">Walk the exhibits</a>
+        </div>
+        <dl class="stats reveal">
+          <div><dt data-count="12">12</dt><dd>things it does</dd></div>
+          <div><dt>£<span data-count="0">0</span></dt><dd>to run</dd></div>
+          <div><dt data-count="0">0</dt><dd>forms to fill in</dd></div>
+        </dl>
       </div>
-      <nav class="side-nav" id="sideNav"></nav>
-      <button class="me-chip" data-action="switch-person" id="sideMe"></button>
-    </aside>
 
-    <header class="topbar">
-      <div class="topbar-text">
-        <h1 id="pageTitle">Today</h1>
-        <p id="pageSub"></p>
+      <figure class="device-wrap reveal">
+        <div class="device">
+          <div class="device-notch"></div>
+          <iframe id="demo" title="Family OS live demo" src="app.html?demo&amp;embed&amp;as=mum#today" loading="eager"></iframe>
+        </div>
+        <figcaption>
+          <span class="live-dot"></span> This is the real app, running live. Tap around.
+          <div class="who" role="group" aria-label="See it as">
+            <span>See it as</span>
+            <button data-as="mum" aria-pressed="true" style="--c:#C8553D">Mum</button>
+            <button data-as="dad" style="--c:#3D6FA8">Dad</button>
+            <button data-as="charlie" style="--c:#7A5BA6">Charlie</button>
+            <button data-as="harry" style="--c:#C9921A">Harry</button>
+            <button data-as="monty" style="--c:#2E8B7A">Monty</button>
+          </div>
+        </figcaption>
+      </figure>
+    </section>
+
+    <div class="marquee" aria-hidden="true"><div>
+      <span>ask Mum about my black tie</span><i></i><span>we need milk and bin bags</span><i></i><span>Harry dentist Thursday 3pm</span><i></i><span>dinner Friday fish and chips</span><i></i><span>remind Monty to pack his swimming kit</span><i></i><span>countdown to the ski trip 14/2</span><i></i><span>what’s on tomorrow?</span><i></i>
+      <span>ask Mum about my black tie</span><i></i><span>we need milk and bin bags</span><i></i><span>Harry dentist Thursday 3pm</span><i></i><span>dinner Friday fish and chips</span><i></i><span>remind Monty to pack his swimming kit</span><i></i><span>countdown to the ski trip 14/2</span><i></i><span>what’s on tomorrow?</span><i></i>
+    </div></div>
+
+    <!-- ============ The problem ============ -->
+    <section class="statement">
+      <p class="kicker reveal">The problem</p>
+      <h2 class="reveal">In most families, one person is the operating system.</h2>
+      <p class="reveal">They hold the calendar in their head, relay every message, notice the milk is low, remember the dentist, and nag about the bins. Family OS takes that job. It listens to everyone, holds everything, and speaks up only when it’s useful.</p>
+    </section>
+
+    <!-- ============ Exhibits ============ -->
+    <section class="exhibits" id="exhibits">
+      <header class="sec-head">
+        <p class="kicker reveal">The collection</p>
+        <h2 class="reveal">Twelve exhibits.<br>All of them work.</h2>
+        <p class="reveal">Click <b>See it live</b> on any exhibit and the phone above jumps straight to it.</p>
+      </header>
+      <ol class="grid">
+        <li class="ex reveal"><span class="no">01</span><h3>The morning rundown</h3><p>A personal briefing for each person: their day, the weather, dinner, jobs and what the rest of the family is up to. It can read it aloud.</p><button data-go="today">See it live</button></li>
+        <li class="ex reveal"><span class="no">02</span><h3>Messages at good moments</h3><p>“Ask Mum about my black tie.” Family OS holds it until Mum is actually free, then chases politely if nobody answers.</p><button data-go="messages">See it live</button></li>
+        <li class="ex reveal"><span class="no">03</span><h3>A calendar with no forms</h3><p>Type, say or forward an email. “Harry dentist Thursday 3pm” becomes an event for Harry, in Harry’s colour.</p><button data-go="calendar">See it live</button></li>
+        <li class="ex reveal"><span class="no">04</span><h3>Ask anything</h3><p>“What’s on at the weekend?” “What do we need from the shop?” Free AI models when switched on, sensible rules when not.</p><button data-go="ask">See it live</button></li>
+        <li class="ex reveal"><span class="no">05</span><h3>The shopping list</h3><p>Shared by everyone and sorted into aisles automatically. “We need eggs and loo roll” is all it takes.</p><button data-go="home&amp;shopping">See it live</button></li>
+        <li class="ex reveal"><span class="no">06</span><h3>The meal planner</h3><p>A week of dinners. Fill the gaps with ideas, then send every ingredient to the shopping list in one tap.</p><button data-go="home&amp;meals">See it live</button></li>
+        <li class="ex reveal"><span class="no">07</span><h3>Chores and stars</h3><p>Daily and weekly jobs, a star chart that resets each Monday, and one button to swap the jobs round fairly.</p><button data-go="home&amp;chores">See it live</button></li>
+        <li class="ex reveal"><span class="no">08</span><h3>Countdowns</h3><p>Christmas, holidays and every birthday in the family, counted down. It nudges you a week before a birthday.</p><button data-go="home&amp;countdowns">See it live</button></li>
+        <li class="ex reveal"><span class="no">09</span><h3>The kitchen display</h3><p>A big clock-and-everything screen for an old tablet on the fridge. Today, dinner, shopping and jobs at a glance.</p><a href="app.html#kitchen">Open full screen</a></li>
+        <li class="ex reveal"><span class="no">10</span><h3>Family memory</h3><p>“Remember that Monty’s swimming kit lives in the blue bag.” Shared facts for the family, private ones just for you.</p><button data-go="memory">See it live</button></li>
+        <li class="ex reveal"><span class="no">11</span><h3>Weather that means something</h3><p>Not just a number. “Rain later, take a coat.” “Icy first thing, leave time to de-ice the car.”</p><button data-go="today">See it live</button></li>
+        <li class="ex reveal"><span class="no">12</span><h3>Plays well with others</h3><p>Import the school’s term dates from a .ics file. Export the family calendar to Apple, Google or Outlook.</p><button data-go="calendar">See it live</button></li>
+      </ol>
+    </section>
+
+    <!-- ============ Playground ============ -->
+    <section class="playground" id="playground">
+      <header class="sec-head">
+        <p class="kicker reveal">Interactive exhibit</p>
+        <h2 class="reveal">Try the brain.</h2>
+        <p class="reveal">Type anything a family member might say. This is the same code the app runs, working out what you meant as you type.</p>
+      </header>
+      <div class="pg reveal">
+        <label class="sr-only" for="pgInput">Say something to Family OS</label>
+        <input id="pgInput" autocomplete="off" value="remind Harry to take the bins out tonight">
+        <div class="pg-chips">
+          <button>Harry dentist Thursday 3pm</button>
+          <button>ask Mum about my black tie</button>
+          <button>we need milk, eggs and bin bags</button>
+          <button>dinner Friday chicken curry</button>
+          <button>family dinner Sunday 6pm</button>
+          <button>countdown to the ski trip 14/2</button>
+          <button>tell Dad the car is booked in</button>
+        </div>
+        <div class="pg-out" id="pgOut" aria-live="polite"></div>
+        <button class="btn solid" id="pgSend">Send it to the live demo</button>
       </div>
-      <button class="avatar-btn" data-action="switch-person" id="topMe" aria-label="Switch person"></button>
-    </header>
+    </section>
 
-    <main id="view" class="view" tabindex="-1"></main>
+    <!-- ============ Good moments ============ -->
+    <section class="moments" id="moments">
+      <header class="sec-head">
+        <p class="kicker reveal">Interactive exhibit</p>
+        <h2 class="reveal">It never interrupts.</h2>
+        <p class="reveal">Everyone has “good times”, when they don’t mind being asked things. Drag the slider to send a message at any time of day and watch when each person would actually get it.</p>
+      </header>
+      <div class="mo reveal">
+        <div class="mo-controls">
+          <label for="moSlider">Message sent at <b id="moTime">10:30am</b></label>
+          <input type="range" id="moSlider" min="300" max="1380" step="15" value="630">
+        </div>
+        <div class="mo-rows" id="moRows"></div>
+        <div class="mo-row mo-axis"><span></span><span class="mo-ticks" id="moTicks"></span><span></span></div>
+      </div>
+    </section>
 
-    <form class="composer" id="composer" autocomplete="off">
-      <button type="button" class="mic" id="micBtn" aria-label="Speak instead of typing">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Z"/><path d="M19 11a7 7 0 0 1-14 0M12 18v3"/></svg>
-      </button>
-      <label class="sr-only" for="composerInput">Tell Family OS something</label>
-      <input id="composerInput" type="text" enterkeyhint="send" autocapitalize="sentences" autocorrect="on" spellcheck="true" placeholder="Tell Family OS…">
-      <button type="submit" class="send" aria-label="Send">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
-      </button>
-    </form>
+    <!-- ============ Principles ============ -->
+    <section class="principles">
+      <header class="sec-head">
+        <p class="kicker reveal">House rules</p>
+        <h2 class="reveal">Four things it will always do.</h2>
+      </header>
+      <div class="pr-grid">
+        <div class="pr reveal"><b>01</b><h3>No data entry</h3><p>If it needs a form, it’s wrong. Say it, type it or forward it.</p></div>
+        <div class="pr reveal"><b>02</b><h3>Speak at the right time</h3><p>Messages wait for a good moment, and skip anything in your calendar.</p></div>
+        <div class="pr reveal"><b>03</b><h3>Cost nothing</h3><p>Free hosting, a free database and free AI models only. No surprise bills.</p></div>
+        <div class="pr reveal"><b>04</b><h3>Keep things private</h3><p>Each family sees only its own data. Private memories stay with whoever saved them.</p></div>
+      </div>
+    </section>
 
-    <nav class="tabbar" id="tabbar" aria-label="Sections"></nav>
-  </div>
+    <!-- ============ Built ============ -->
+    <section class="built" id="built">
+      <header class="sec-head">
+        <p class="kicker reveal">Behind the glass</p>
+        <h2 class="reveal">How it’s built.</h2>
+      </header>
+      <div class="built-grid reveal">
+        <dl>
+          <div><dt>The app</dt><dd>Plain HTML, CSS and JavaScript with no build step. Installs to the iPhone home screen and works offline.</dd></div>
+          <div><dt>Hosting</dt><dd>Vercel’s free plan, deployed straight from GitHub.</dd></div>
+          <div><dt>Accounts and data</dt><dd>Demo mode keeps everything in your browser. Switch on Supabase (free) for real accounts, Google sign-in and one shared family on every phone.</dd></div>
+          <div><dt>AI</dt><dd>OpenRouter’s free models, with the key kept on the server. Without a key, a rule-based brain does the work.</dd></div>
+          <div><dt>Weather</dt><dd>Open-Meteo, which is free and needs no account.</dd></div>
+          <div><dt>Privacy</dt><dd>The demo family is made up. No real family data is in the code.</dd></div>
+        </dl>
+      </div>
+    </section>
 
-  <div class="auth" id="auth" hidden></div>
-  <div class="scrim" id="scrim" hidden></div>
-  <section class="sheet" id="sheet" role="dialog" aria-modal="true" hidden></section>
-  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+    <section class="finale">
+      <h2 class="reveal">Give your family<br>its evenings back.</h2>
+      <div class="hero-cta reveal">
+        <a class="btn solid lg" href="app.html?demo">Open the demo family</a>
+        <a class="btn line lg" href="app.html">Start your own</a>
+      </div>
+      <p class="fine reveal">Demo mode saves to this browser only. Tip: on an iPhone, open the app in Safari, tap Share, then Add to Home Screen.</p>
+    </section>
+  </main>
 
-  <script type="module" src="js/app.js"></script>
+  <footer class="foot">
+    <span>Family OS · a working prototype · the demo family is made up</span>
+    <a href="https://github.com/charliemarriott/family-os">Source on GitHub</a>
+  </footer>
+
+  <script type="module" src="js/site.js"></script>
 </body>
 </html>

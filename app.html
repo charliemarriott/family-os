@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Family OS</title>
+  <meta name="description" content="One place for the family's calendar, messages and reminders.">
+
+  <!-- Makes it behave like an app when added to the iPhone home screen -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Family OS">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="theme-color" content="#F5F2EC" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#151412" media="(prefers-color-scheme: dark)">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192">
+
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <div class="app" id="app">
+    <aside class="sidebar" aria-label="Main">
+      <div class="brand">
+        <img src="icons/favicon.svg" alt="" width="32" height="32">
+        <span>Family OS</span>
+      </div>
+      <nav class="side-nav" id="sideNav"></nav>
+      <button class="me-chip" data-action="switch-person" id="sideMe"></button>
+    </aside>
+
+    <header class="topbar">
+      <div class="topbar-text">
+        <h1 id="pageTitle">Today</h1>
+        <p id="pageSub"></p>
+      </div>
+      <button class="avatar-btn" data-action="switch-person" id="topMe" aria-label="Switch person"></button>
+    </header>
+
+    <main id="view" class="view" tabindex="-1"></main>
+
+    <form class="composer" id="composer" autocomplete="off">
+      <button type="button" class="mic" id="micBtn" aria-label="Speak instead of typing">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Z"/><path d="M19 11a7 7 0 0 1-14 0M12 18v3"/></svg>
+      </button>
+      <label class="sr-only" for="composerInput">Tell Family OS something</label>
+      <input id="composerInput" type="text" enterkeyhint="send" autocapitalize="sentences" autocorrect="on" spellcheck="true" placeholder="Tell Family OS…">
+      <button type="submit" class="send" aria-label="Send">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+      </button>
+    </form>
+
+    <nav class="tabbar" id="tabbar" aria-label="Sections"></nav>
+  </div>
+
+  <div class="auth" id="auth" hidden></div>
+  <div class="scrim" id="scrim" hidden></div>
+  <section class="sheet" id="sheet" role="dialog" aria-modal="true" hidden></section>
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
