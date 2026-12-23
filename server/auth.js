@@ -14,6 +14,9 @@ export function allowedOrigin(origin) {
   return hosts.includes(origin) || (!process.env.VERCEL && /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin));
 }
 
+// The site's main address. Sign-ins belong to one address, so everyone uses this one.
+export const homeOrigin = () => (process.env.VERCEL_ENV === 'production' && process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : null);
+
 export async function authFor(origin) {
   if (byOrigin.has(origin)) return byOrigin.get(origin);
   const db = await database();

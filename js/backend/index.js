@@ -27,6 +27,12 @@ export async function pickBackend({ demo = false } = {}) {
   const server = await findServer();
   hasOnline = !!server;
   if (!server || demo) return createLocalBackend();
+  // The site has more than one address, but a sign-in only works on one.
+  if (server.home && server.home !== location.origin) {
+    const code = sessionStorage.getItem('familyos.join');
+    location.replace(`${server.home}/app.html${code ? `#join=${code}` : location.hash}`);
+    return new Promise(() => {});
+  }
   const { createOnlineBackend } = await import('./online.js');
   return createOnlineBackend(server);
 }

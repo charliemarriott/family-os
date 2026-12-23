@@ -45,7 +45,7 @@ before(async () => {
 after(async () => { if (!server) return; server.closeAllConnections(); server.close(); await (await db.database()).end(); });
 
 test('the first person sets up the family', options, async () => {
-  assert.deepEqual(await stranger.call('status'), { status: 200, online: true, google: false });
+  assert.deepEqual(await stranger.call('status'), { status: 200, online: true, google: false, home: null });
   assert.equal((await stranger.call('load')).status, 401);
   assert.equal((await stranger.call('signup', { email: 'x@example.com', password: 'password1', name: 'X' })).status, 403);
   assert.equal((await stranger.call('auth/sign-up/email', { email: 'x@example.com', password: 'password1', name: 'X' })).status, 404);

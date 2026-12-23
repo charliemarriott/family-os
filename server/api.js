@@ -4,7 +4,7 @@
 import { randomBytes } from 'node:crypto';
 import { waitUntil } from '@vercel/functions';
 import { configured, query } from './db.js';
-import { authFor, allowedOrigin, googleOn } from './auth.js';
+import { authFor, allowedOrigin, googleOn, homeOrigin } from './auth.js';
 import * as family from './family.js';
 import { Refused } from './family.js';
 import { aiAsk, aiSetKey, aiStatus } from './ai.js';
@@ -169,7 +169,7 @@ async function route(req) {
   url.searchParams.delete('route');
   const path = url.pathname.replace(/^\/api\/?/, '').replace(/\/+$/, '');
 
-  if (path === 'status') return json({ online: configured(), google: configured() && googleOn() });
+  if (path === 'status') return json({ online: configured(), google: configured() && googleOn(), home: homeOrigin() });
   if (!configured()) return json({ error: 'The online database isn’t connected yet.', off: true }, 503);
 
   if (req.method === 'GET' && path === 'version') {
@@ -180,7 +180,7 @@ async function route(req) {
 
   const host = req.headers.get('x-forwarded-host') || req.headers.get('host') || url.host;
   const origin = `${process.env.VERCEL ? 'https' : 'http'}://${host}`;
-  if (!allowedOrigin(origin)) return json({ error: `Family OS lives at https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}. Open it there.` }, 421);
+  if (!allowedOrigin(origin)) return json({ error: `Family OS lives at ${homeOrigin()}. Open it there.` }, 421);
   // Other websites can't make changes using someone's sign-in.
   if (req.method !== 'GET' && req.headers.get('origin') !== origin) return json({ error: 'Not allowed.' }, 403);
   const auth = await authFor(origin);
