@@ -14,6 +14,7 @@ import { now, fmtTime, nameOf, eventsFor, whoLabel } from './brain.js';
 import { buildIcs, readRule } from './shared/ics.js';
 import { AISLES, aisleFor } from './shared/aisles.js';
 import { renderKit, renderRenewals, routineContext } from './routines.js';
+import { gifts, renderGifts } from './gifts.js';
 import { $, esc, I, avatar, openSheet, forceCloseSheet, toast, markUndo } from './ui.js';
 
 const DAY = 864e5;
@@ -308,8 +309,8 @@ export function homeNudges(personId, ref = now()) {
   if (person?.role === 'parent' && h >= 14 && !mealOn(ref)) {
     out.push({ id: `meal-${ymd(ref)}`, tone: 'soon', icon: 'meal', title: 'Nothing planned for dinner', detail: 'Pick something in Home, Meals', link: 'home&meals' });
   }
-  for (const c of countdowns(ref).filter((x) => x.days <= 7 && x.auto)) {
-    out.push({ id: `cd-${c.id}`, tone: 'soon', icon: 'gift', title: c.title, detail: `${daysText(c.days)}${c.days > 1 ? ' to go' : ''}. Time to sort a present?`, link: 'home&countdowns' });
+  for (const c of countdowns(ref).filter((x) => x.days <= 14 && x.auto && x.person !== personId)) {
+    out.push({ id: `cd-${c.id}`, tone: 'soon', icon: 'gift', title: c.title, detail: `${daysText(c.days)}${c.days > 1 ? ' to go' : ''}. ${gifts(c.person).some((x) => x.bought) ? 'You’ve got a present sorted.' : gifts(c.person).length ? `${gifts(c.person).length} present idea${gifts(c.person).length > 1 ? 's' : ''} saved.` : 'Time to sort a present?'}`, link: 'home&countdowns' });
   }
   return out;
 }
@@ -364,7 +365,7 @@ export function renderHome(ui) {
   };
   const tabs = `<div class="seg" role="tablist">${SUBTABS.map((s) => `
     <button role="tab" data-action="home-tab" data-id="${s.id}" aria-selected="${sub === s.id}">${s.label}${counts[s.id] ? `<span class="badge">${counts[s.id]}</span>` : ''}</button>`).join('')}</div>`;
-  const body = { shopping: renderShopping, meals: () => renderMeals(ui), chores: renderChores, kit: renderKit, countdowns: () => `<div class="section"><h2>Counting down</h2></div>${renderCountdowns()}${renderRenewals()}` }[sub]();
+  const body = { shopping: renderShopping, meals: () => renderMeals(ui), chores: renderChores, kit: renderKit, countdowns: () => `<div class="section"><h2>Counting down</h2></div>${renderCountdowns()}${renderGifts()}${renderRenewals()}` }[sub]();
   return `${tabs}${body}
     <a class="card list-item link-card" href="#family">${I.family}<span class="tx"><b>Family</b><span>People, good times, birthdays and the invite code</span></span><span class="chev">${I.right}</span></a>
     <a class="card list-item link-card" href="#kitchen">${I.screen}<span class="tx"><b>Kitchen display</b><span>A big, glanceable screen for a tablet on the fridge</span></span><span class="chev">${I.right}</span></a>`;

@@ -38,7 +38,7 @@ const TABLES = {
     action: maybe(json(4000)),
   },
   memories: { about: id, text: text(2000), private: bool, owner_person: maybe(id), source: text(20), created_at: time },
-  items: { kind: oneOf('shop', 'meal', 'chore', 'countdown', 'lift', 'kit', 'renewal'), data: json(20000) },
+  items: { kind: oneOf('shop', 'meal', 'chore', 'countdown', 'lift', 'kit', 'renewal', 'gift'), data: json(20000) },
 };
 const NAMES = Object.keys(TABLES);
 const JSONB = new Set(['good_times', 'data', 'action']);
@@ -192,7 +192,9 @@ async function insert(c, table, fid, rowId, cols) {
 
 // Which rows of a table this person may see ($1 family, $2 user, $3 person).
 const SEE = {
-  people: 'family_id = $1', events: 'family_id = $1', items: 'family_id = $1',
+  people: 'family_id = $1', events: 'family_id = $1',
+  // Present ideas are hidden from whoever they're for.
+  items: `family_id = $1 and (kind <> 'gift' or data->>'for' is distinct from $3)`,
   relays: 'family_id = $1 and $3 in (from_person, to_person)',
   memories: 'family_id = $1 and (not private or owner_user = $2)',
 };
@@ -283,7 +285,8 @@ export async function saveChanges(me, body) {
 export async function listTrash(me) {
   if (!me.familyId) throw new Refused('Join a family first.', 403);
   const rows = await query(`select t.kind, t.id, t.data, t.deleted_at, x.name as by from trash t left join people x on x.family_id = t.family_id and x.id = t.deleted_by
-    where t.family_id = $1 and (t.owner_user is null or t.owner_user = $2) and t.deleted_at > now() - interval '30 days' order by t.deleted_at desc limit 100`, [me.familyId, me.userId]);
+    where t.family_id = $1 and (t.owner_user is null or t.owner_user = $2)
+    and (t.data->>'kind' is distinct from 'gift' or t.data->'data'->>'for' is distinct from $3) and t.deleted_at > now() - interval '30 days' order by t.deleted_at desc limit 100`, [me.familyId, me.userId, me.personId]);
   return rows.map(({ kind, id, data, deleted_at: at, by }) => ({
     kind, id, by, at: +at, what: { events: 'event', memories: 'memory', people: 'person' }[kind] || data.kind,
     title: data.title || data.text || data.name || data.data?.title || 'Untitled', start: data.start_at ? Date.parse(data.start_at) : null, allDay: !!data.all_day,
@@ -294,7 +297,7 @@ export function restore(me, { kind, id: rowId }) {
   if (!['events', 'items', 'memories', 'people'].includes(kind)) throw new Refused('Bad request.');
   return transaction(async (c) => {
     await lock(c, me.familyId);
-    const { rows: [t] } = await c.query('delete from trash where family_id = $1 and kind = $2 and id = $3 and (owner_user is null or owner_user = $4) returning data', [me.familyId, kind, String(rowId), me.userId]);
+    const { rows: [t] } = await c.query(`delete from trash where family_id = $1 and kind = $2 and id = $3 and (owner_user is null or owner_user = $4) and (data->>'kind' is distinct from 'gift' or data->'data'->>'for' is distinct from $5) returning data`, [me.familyId, kind, String(rowId), me.userId, me.personId]);
     if (!t) throw new Refused('That’s already been brought back, or it’s been more than 30 days.', 404);
     // Whoever saved a shared memory may have left since.
     if (t.data.owner_user && !(await c.query('select 1 from profiles where user_id = $1 and family_id = $2', [t.data.owner_user, me.familyId])).rowCount) t.data.owner_user = null;

@@ -217,6 +217,23 @@ test('lifts and yes-or-no plans are shared safely, and older phones still work',
   await jo.sync({ people: [{ op: 'update', id: 'sam', patch: { independent: null } }] });
 });
 
+test('a present idea is hidden from the person it’s for', options, async () => {
+  const gift = (who) => ({ kind: 'gift', data: { title: 'Head torch', for: who, by: 'jo', bought: false } });
+  await jo.sync({ items: [add('g1', gift('sam')), add('kit1', { kind: 'kit', data: { title: 'PE kit', who: 'sam', days: [1] } }), add('ren1', { kind: 'renewal', data: { title: 'MOT', who: 'jo', date: '2030-01-01', months: 12 } })] });
+  const seen = async (p) => (await p.load()).tables.items.map((x) => x.id).filter((x) => ['g1', 'kit1', 'ren1'].includes(x));
+  assert.deepEqual(await seen(jo), ['g1', 'kit1', 'ren1']);
+  assert.deepEqual(await seen(sam), ['kit1', 'ren1']);
+  // Guessing the id doesn't help.
+  await sam.sync({ items: [{ op: 'update', id: 'g1', patch: { data: { title: 'x', for: 'jo' } } }, { op: 'remove', id: 'g1' }] });
+  assert.equal((await jo.load()).tables.items.find((x) => x.id === 'g1').data.for, 'sam');
+  await jo.sync({ items: [{ op: 'remove', id: 'g1' }] });
+  assert.ok((await jo.call('trash')).trash.some((t) => t.id === 'g1'));
+  assert.ok(!(await sam.call('trash')).trash.some((t) => t.id === 'g1'));
+  assert.equal((await sam.call('trash/restore', { kind: 'items', id: 'g1' })).status, 404);
+  assert.equal((await jo.call('trash/restore', { kind: 'items', id: 'g1' })).status, 200);
+  await jo.sync({ items: [{ op: 'remove', id: 'kit1' }, { op: 'remove', id: 'ren1' }] });
+});
+
 test('linked calendars fill themselves in', options, async () => {
   const { net, refreshFeeds, STALE } = await import('../server/feeds.js');
   const real = net.get; const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10).replaceAll('-', '');

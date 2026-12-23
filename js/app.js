@@ -18,6 +18,7 @@ import {
 
 import { initCare, guideCard, linkedCalendarsCard, safetyRows, clashNudges, clashWith, careClick, careSubmit, isLinked, linkedName } from './care.js';
 import { initRoutines, routineNudges, routineLines, routineClick, routineSubmit, tryRoutine } from './routines.js';
+import { initGifts, giftClick, giftSubmit, tryGift } from './gifts.js';
 import { initLifts, liftButtons, liftLabel, liftSection, liftClick, tryLift, liftAction } from './lifts.js';
 import { initMuse, museCard, museClick } from './muse.js';
 
@@ -910,7 +911,7 @@ function handleInput(text, source = 'text') {
     return true;
   }
   snapshot();
-  const routine = tryRoutine(text);
+  const routine = tryGift(text) || tryRoutine(text);
   if (routine) { toast(...routine, { undo: true }); return true; }
   const lift = tryLift(text);
   if (lift) { render(); toast(...lift, { undo: true }); return true; }
@@ -1096,7 +1097,7 @@ function onClick(ev) {
   const relay = id ? store.state.relays.find((r) => r.id === id) : null;
   // Buttons inside a tappable card shouldn't also follow the card's link.
   if (el.tagName === 'BUTTON' && el.closest('a[href]')) ev.preventDefault();
-  if (homeClick(a, el, id, ui) || careClick(a, el, id) || liftClick(a, el, id) || routineClick(a, el, id) || museClick(a, el)) return;
+  if (homeClick(a, el, id, ui) || careClick(a, el, id) || liftClick(a, el, id) || routineClick(a, el, id) || giftClick(a, el, id) || museClick(a, el)) return;
 
   switch (a) {
     case 'view-as': pickPersonSheet(); break;
@@ -1383,7 +1384,7 @@ function onSubmit(ev) {
   if (!form) return;
   ev.preventDefault();
   const kind = form.dataset.form;
-  if (homeSubmit(form, kind) || routineSubmit(form, kind) || careSubmit(form, kind)) return;
+  if (homeSubmit(form, kind) || routineSubmit(form, kind) || giftSubmit(form, kind) || careSubmit(form, kind)) return;
 
   if (kind === 'reply') {
     const val = form.reply.value.trim();
@@ -1596,6 +1597,7 @@ async function start() {
   initHome({ render });
   initLifts(render);
   initRoutines({ render });
+  initGifts({ render });
   initMuse({ render: () => { if (running && !isTyping()) render(); } });
   initCare({ render: () => { if (running && !isTyping()) render(); } });
   document.addEventListener('keydown', onKey);
