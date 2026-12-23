@@ -203,6 +203,16 @@ main > section { padding: 120px max(24px, calc((100vw - var(--wrap)) / 2)); }
 .built dd { margin: 0; color: var(--muted); }
 @media (max-width: 860px) { .built dl { grid-template-columns: 1fr; } .built dl div { grid-template-columns: 1fr; gap: 6px; } }
 
+/* ---------- Only in the real app ---------- */
+.real { margin-top: 64px; }
+.real h3 { font-size: 32px; }
+.real > p { color: var(--muted); margin: 10px 0 26px; }
+.real dl { margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 0 60px; }
+.real dl div { padding: 20px 0; border-top: 1px solid var(--line); }
+.real dt { font: 600 20px var(--serif); }
+.real dd { margin: 6px 0 0; color: var(--muted); }
+@media (max-width: 860px) { .real dl { grid-template-columns: 1fr; } }
+
 /* ---------- Finale ---------- */
 .finale { text-align: center; }
 .finale h2 { font-size: clamp(44px, 7vw, 96px); }
