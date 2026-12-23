@@ -198,6 +198,24 @@ test('a recovery code works once, and only for its owner', options, async () => 
   assert.equal((await jo.load()).personId, 'jo');
 });
 
+test('lifts and yes-or-no plans are shared safely, and older phones still work', options, async () => {
+  const lift = (by) => add('l-ok-2030-01-01', { kind: 'lift', data: { event: 'ok', day: '2030-01-01', by } });
+  await jo.sync({ items: [lift('jo')] });
+  await sam.sync({ items: [lift('sam')] }); // too late: Jo got there first
+  assert.equal((await sam.load()).tables.items.find((i) => i.kind === 'lift').data.by, 'jo');
+  await sam.sync({ items: [{ op: 'remove', id: 'l-ok-2030-01-01' }] });
+  assert.ok(!(await jo.call('trash')).trash.some((t) => t.id.startsWith('l-')));
+  const action = { type: 'event', title: 'Cinema', start: 1, end: 2, people: ['sam'] };
+  await sam.sync({ relays: [add('r-act', { ...relay('sam', 'jo'), kind: 'ask', action }), add('r-old', relay('sam', 'jo'))] });
+  await jo.sync({ relays: [{ op: 'update', id: 'r-act', was: 'queued', patch: { action: { ...action, title: 'Changed' }, status: 'done', reply: 'Yes' } }] });
+  const got = (await jo.load()).tables.relays;
+  assert.deepEqual(got.find((r) => r.id === 'r-act').action, action);
+  assert.equal(got.find((r) => r.id === 'r-act').reply, 'Yes');
+  assert.equal(got.find((r) => r.id === 'r-old').action, null);
+  await jo.sync({ people: [{ op: 'update', id: 'sam', patch: { independent: true } }] });
+  assert.equal((await sam.load()).tables.people.find((p) => p.id === 'sam').independent, true);
+});
+
 test('linked calendars fill themselves in', options, async () => {
   const { net, refreshFeeds, STALE } = await import('../server/feeds.js');
   const real = net.get; const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10).replaceAll('-', '');

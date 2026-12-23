@@ -9,8 +9,9 @@
 // take actions: add to the calendar, pass on messages, remember things.
 
 import { store, uid } from './store.js';
-import { interpret, extractWhen, startOfDay, personByWord } from './parser.js';
-import { now, fmtTime, fmtDay, eventsFor, whoLabel, nameOf, createRelay, relayForSender } from './brain.js';
+import { interpret, planFor, extractWhen, startOfDay, personByWord } from './parser.js';
+import { now, fmtTime, fmtDay, eventsFor, whoLabel, nameOf, createRelay, relayForSender, liftOf, wantsLift, setLift } from './brain.js';
+import { tryLift, liftAction } from './lifts.js';
 import { REPEATS } from './shared/recur.js';
 import { homeContext, addShopping, setMeal, mealOn, starsThisWeek } from './home.js';
 
@@ -79,7 +80,7 @@ export function buildContext(personId = store.state.meId) {
   if (!evs.length) lines.push('- (empty)');
   for (const e of evs) {
     const when = e.allDay ? `${dayLabel(e.start)} all day` : `${dayLabel(e.start)} ${localStamp(e.start).slice(11)}-${localStamp(e.end).slice(11)}`;
-    lines.push(`- [${e.id}] ${when} | ${e.title} | ${e.people.join(', ')}${e.location ? ` | at ${e.location}` : ''}${e.repeat ? ` | repeats: ${REPEATS[e.repeat].toLowerCase()}` : ''}`);
+    lines.push(`- [${e.id}] ${when} | ${e.title} | ${e.people.join(', ')}${e.location ? ` | at ${e.location}` : ''}${liftOf(e) ? ` | lift: ${liftOf(e)}` : wantsLift(e) ? ' | lift: nobody yet' : ''}${e.repeat ? ` | repeats: ${REPEATS[e.repeat].toLowerCase()}` : ''}`);
   }
 
   const open = s.relays.filter((r) => (r.to === personId || r.from === personId) && r.status !== 'done');
@@ -110,11 +111,13 @@ You can take actions. Reply with ONLY a JSON object, no other text, in this shap
    {"type": "update_event", "id": "event id from the calendar", "title": "...", "start": "...", "end": "..."},
    {"type": "delete_event", "id": "event id"},
    {"type": "relay", "kind": "ask" | "remind" | "tell", "to": ["mum"], "text": "about the black tie (worded as the sender would say it after the verb)"},
+   {"type": "lift", "id": "event id", "date": "YYYY-MM-DD", "by": "person id, or none if they don't need one"},
    {"type": "todo", "text": "to book the MOT"},
    {"type": "remember", "about": "person id or all", "text": "a short fact worth remembering", "private": false},
    {"type": "shopping", "items": ["Milk", "Eggs"]},
    {"type": "meal", "date": "YYYY-MM-DD", "title": "Chicken curry", "ingredients": ["Chicken", "Rice"]}
  ]}
+"lift" records who is taking the kids to something. If nobody is yet and they ask you to sort it, use "relay" with kind "ask" and text like "to take Harry to football on Thursday": if the other person says yes, it is recorded by itself.
 "repeat" is null, "day", "weekday", "week", "fortnight", "month" or "year". Changing or deleting a repeating event changes all of them, so say so.
 Use people ids exactly as given. "everyone" means use "all" in people for events.
 Only take actions the person clearly asked for, or obviously wants (for example "Harry's got a dentist appointment Thursday at 3" means add it).
@@ -213,8 +216,14 @@ export function applyActions(actions, source = 'ai') {
         const to = validPeople(a.to).filter((x) => x !== 'all' && x !== s.meId);
         const kind = ['ask', 'remind', 'tell'].includes(a.kind) ? a.kind : 'tell';
         if (!to.length || !a.text) continue;
-        const made = createRelay({ from: s.meId, to, kind, text: String(a.text), notBefore: null, urgent: false });
+        const made = createRelay({ from: s.meId, to, kind, text: String(a.text), notBefore: null, urgent: false, ...(kind === 'ask' && { action: liftAction(String(a.text)), plan: planFor(String(a.text), { people: s.people, meId: s.meId, now: t0 }) }) });
         done.push(`${relayForSender(made[0])}${made.length > 1 ? ` (and ${made.length - 1} more)` : ''}, at their next good moment`);
+      } else if (a.type === 'lift') {
+        const day = parseStamp(a.date);
+        const e = eventsFor('all', day ? startOfDay(day) : t0, day ? startOfDay(day) + DAY : t0 + 21 * DAY).find((x) => x.id === a.id);
+        if (!e || (a.by !== 'none' && !store.person(a.by))) continue;
+        setLift(e, a.by);
+        done.push(a.by === 'none' ? `${e.title}: no lift needed` : `${nameOf(a.by)} is taking ${whoLabel(e)} to ${e.title}`);
       } else if (a.type === 'todo') {
         if (!a.text) continue;
         const text = /^to\b/i.test(a.text) ? a.text : `to ${a.text}`;
@@ -290,6 +299,14 @@ function demoAnswer(text) {
   }
 
   const question = /\?$/.test(lower) || /^(what|when|who|where|is|are|does|do|have|has|am|can|should|how|any)\b/.test(lower);
+  // "Who's taking Harry to football?"
+  if (/^who(?:['’]s| is| will)\b.*\b(taking|take|driving|drive|picking|collecting)\b/.test(lower)) {
+    const all = eventsFor('all', t, t + 7 * DAY).filter((e) => e.start >= t && (wantsLift(e) || (liftOf(e) && liftOf(e) !== 'none')));
+    const named = all.filter((e) => e.people.some((p) => new RegExp(`\\b${nameOf(p).toLowerCase()}\\b`).test(lower)) || (e.title.toLowerCase().match(/[a-z]{4,}/g) || []).some((w) => lower.includes(w)));
+    const list = (named.length ? named : all).slice(0, 4);
+    if (!list.length) return { reply: 'Nobody needs a lift in the next week.', actions: [] };
+    return { reply: list.map((e) => `${whoLabel(e)} to ${e.title.toLowerCase()}, ${fmtDay(e.start)} at ${fmtTime(e.start)}: ${liftOf(e) ? nameOf(liftOf(e)) : 'nobody yet'}.`).join(' '), actions: [] };
+  }
   if (question) {
     const who = s.people.find((p) => new RegExp(`\\b${p.name.toLowerCase()}\\b`).test(lower))
       || (/\b(mum|mom)\b/.test(lower) && store.person('mum')) || (/\bdad\b/.test(lower) && store.person('dad'));
@@ -318,7 +335,9 @@ function demoAnswer(text) {
     return { reply: `${capital(span)}, ${whoHas} ${items.length === 1 ? 'one thing' : `${items.length} things`}: ${items.join('; ')}.`, actions: [] };
   }
 
-  // Otherwise treat it like the main box: events, messages, to-dos.
+  // Otherwise treat it like the main box: lifts, events, messages, to-dos.
+  const lift = tryLift(text);
+  if (lift) return { reply: `Done. ${lift[0]}.`, actions: [] };
   const r = interpret(text, { people: s.people, meId: s.meId, now: t });
   if (r.type === 'event') {
     const pad2 = (ms) => localStamp(ms);

@@ -120,6 +120,10 @@ export function extractWhen(text, now) {
     if (ms < today) ms = new Date(n.getFullYear(), n.getMonth() + 1, d).getTime();
     date = ms;
   }) ||
+  cut(/\b(?:on\s+)?(christmas eve|christmas day|boxing day|new year['’]?s eve|new year['’]?s day)\b/i, (m) => {
+    const [mo, d] = { 'christmas eve': [11, 24], 'christmas day': [11, 25], 'boxing day': [11, 26], 'new years eve': [11, 31], 'new years day': [0, 1] }[m[1].toLowerCase().replace(/['’]/, '')];
+    date = futureDate(new Date(now).getFullYear(), mo, d);
+  }) ||
   cut(/\bday after tomorrow\b/i, () => { date = addDays(today, 2); }) ||
   cut(/\b(?:tomorrow|tmrw|tmw|tomoz)\b/i, () => { date = addDays(today, 1); }) ||
   cut(/\btonight\b/i, () => { date = today; if (minutes === null) minutes = 19 * 60; }) ||
@@ -250,6 +254,31 @@ function capitalise(s) {
   return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
 }
 
+const FAVOUR = '(?:take|pick|collect|drop|drive|fetch|come|meet|babysit|look after|watch|help|book|bring|get|give|run|join)';
+
+// What a yes to "ask Dad to pick me up Friday 5pm" or "ask Mum if I can go to
+// Sam's on Saturday" should put in the calendar. Null if there's no day in it.
+export function planFor(text, { people, meId, now }) {
+  const m = text.replace(/\?+$/, '').match(/^(?:to|if|whether)\s+(.*)$/i);
+  if (!m) return null;
+  const mine = m[1].match(/^(?:i|we)\s+(?:can|could|may|am allowed to)\s+(.+)$/i);
+  const favour = m[1].replace(/^(?:you|he|she|they)(?:['’]d|['’]ll)?\s+(?:(?:can|could|would|will|be able to|are able to|are free to|is free to|mind)\s+)*/i, '');
+  if (!mine && !new RegExp(`^${FAVOUR}\\b`, 'i').test(favour)) return null;
+  const w = extractWhen(mine ? mine[1] : favour, now);
+  if (w.date === null) return null;
+  const me = people.find((p) => p.id === meId)?.name || 'them';
+  const title = capitalise(w.rest.replace(/\bmy\b/gi, `${me}’s`).replace(/\b(me|us)\b/gi, me).replace(/\?/g, '').trim()).slice(0, 120);
+  if (title.length < 3) return null;
+  const about = findPeople(favour, people, meId).filter((p) => p !== 'all');
+  const allDay = w.minutes === null;
+  const start = allDay ? w.date : w.date + w.minutes * 60e3;
+  if (!allDay && start < now) return null;
+  return {
+    title, start, end: allDay ? addDays(start, 1) : w.date + (w.endMinutes !== null && w.endMinutes > w.minutes ? w.endMinutes : w.minutes + 60) * 60e3, allDay,
+    people: mine ? [meId] : [...new Set([...(/\b(me|us)\b/i.test(favour) ? [meId] : []), ...about])], them: !mine,
+  };
+}
+
 // ---- The main entry point ----
 //
 // interpret("ask mum about my black tie", { people, meId, now })
@@ -287,7 +316,17 @@ export function interpret(input, { people, meId, now }) {
         }
       }
       if (!text) return { type: 'unknown', reason: 'relay-empty' };
-      return { type: 'relay', kind, to, text, notBefore, urgent };
+      return { type: 'relay', kind, to, text, notBefore, urgent, ...(kind === 'ask' && { plan: planFor(text, { people, meId, now }) }) };
+    }
+  }
+
+  // "Can Dad pick me up from the station Friday at 5?" is a favour, not a question for the assistant.
+  m = s.match(/^(?:can|could|would|will)\s+([a-z’']+)\s+(?:please\s+)?(.+?)\??$/i);
+  if (m && new RegExp(`^${FAVOUR}\\b`, 'i').test(m[2])) {
+    const p = personByWord(m[1], people, meId);
+    if (p && p.id !== meId) {
+      const text = `to ${clean(m[2])}`;
+      return { type: 'relay', kind: 'ask', to: [p.id], text, notBefore: null, urgent, plan: planFor(text, { people, meId, now }) };
     }
   }
 
@@ -373,4 +412,109 @@ export function parseEmail(raw, { people, meId, now }) {
   const start = allDay ? date : date + minutes * 60e3;
   const end = allDay ? date + DAY : date + (endMinutes !== null && endMinutes > minutes ? endMinutes : minutes + 60) * 60e3;
   return { type: 'event', title, people: who.length ? who : [meId], start, end, allDay };
+}
+
+// ---------- Letters ----------
+const NUM_DATE = new RegExp(`\\b\\d{1,2}(?:st|nd|rd|th)?(?:\\s+of)?\\s+${MON_RE}\\b|\\b${MON_RE}\\s+\\d{1,2}(?:st|nd|rd|th)?\\b|\\b\\d{1,2}\\/\\d{1,2}(?:\\/\\d{2,4})?\\b`, 'i');
+const RANGE = new RegExp(`\\b(?:from\\s+)?(?:${DAY_RE},?\\s+)?(\\d{1,2})(?:st|nd|rd|th)?(?:\\s+${MON_RE})?\\s*(?:-|–|to|until)\\s*(?:${DAY_RE},?\\s+)?(\\d{1,2})(?:st|nd|rd|th)?\\s+${MON_RE}(?:,?\\s+(\\d{4}))?\\b`, 'i');
+// Numbers that look like dates or times but aren't: "Years 5/6", "£12.50", "Room 3.15".
+const NOT_DATES = /£\s*\d+(?:[.:]\d+)?|\b(?:years?|yrs?|y|class|ages?|aged|room|form|group|key stage|ks)\s*\d+(?:\s*(?:\/|&|-|–|and|to)\s*\d+)?|\b\d{5,}\b|\S+@\S+|https?:\/\/\S+/gi;
+const hide = (s) => s.replace(/\bbetween\s+(\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm)?)\s+and\s+(?=\d)/gi, '$1 to ').replace(NOT_DATES, (m) => m.replace(/[0-9]/g, (d) => String.fromCharCode(0xE000 + +d)));
+const show = (s) => s.replace(/[\uE000-\uE009]/g, (c) => String(c.charCodeAt(0) - 0xE000));
+
+// Finds every date in a school letter or a long email. Returns a list of
+// { title, people, start, end, allDay, location, notes }.
+export function parseLetter(raw, ctx) {
+  const { people, meId, now } = ctx;
+  const single = parseEmail(raw, ctx);
+  const subject = (raw.match(/^\s*subject:\s*(.+)$/im)?.[1] || '').replace(/^\s*((re|fwd?|fw)\s*:\s*)+/i, '').trim();
+  const lines = raw.split(/\r?\n/)
+    .filter((l) => !/^\s*(from|to|cc|bcc|sent|subject|reply-to)\s*:.*(@|\d|\w)/i.test(l) || NUM_DATE.test(l) && /^\s*(from|to)\s*:/i.test(l) && !/@/.test(l))
+    .filter((l) => !/^\s*-{2,}\s*(forwarded|original) message/i.test(l));
+  const bits = lines.flatMap((l) => hide(l).split(/(?<=[a-z0-9)’'][.!?])\s+(?=[A-Z0-9“"])/)
+    .map((x) => ({ text: x.replace(/^[\s•*·‣▪–-]+/, '').trim(), item: /^\s*[•*·‣▪–-]\s/.test(x) }))).filter((x) => x.text);
+  // "Wednesday 27th and Thursday 28th January" is two days.
+  const PAIR = new RegExp(`((?:${DAY_RE},?\\s+)?\\d{1,2}(?:st|nd|rd|th)?)\\s*(?:and|&)\\s*((?:${DAY_RE},?\\s+)?\\d{1,2}(?:st|nd|rd|th)?)\\s+${MON_RE}\\b`, 'i');
+  for (let i = bits.length - 1; i >= 0; i--) {
+    const m = bits[i].text.match(PAIR);
+    if (m) bits.splice(i, 1, { ...bits[i], text: bits[i].text.replace(m[0], `${m[1]} ${m[5]}`) }, { text: bits[i].text.replace(m[0], `${m[3]} ${m[5]}`), item: true });
+  }
+  const explicit = bits.some((b) => NUM_DATE.test(b.text));
+  const today = startOfDay(now);
+  const everyone = findPeople(raw, people, meId).filter((p) => p !== 'all');
+  const out = [];
+  let heading = '';
+
+  for (const { text, item } of bits) {
+    const last = out[out.length - 1];
+    const range = text.match(RANGE);
+    const dated = explicit ? NUM_DATE.test(text) : extractWhen(text, now).date !== null;
+    if (!dated) {
+      const label = text.match(/^(?:time|when|where|venue|location|place|meet(?:ing)?(?: point)?)\s*[:–-]\s*(.+)$/i);
+      const w = extractWhen(text, now);
+      const wants = /\b(bring|wear|pack|need(?:s|ed)?|pay|cost|collect(?:ed)?|return)\b/i.test(text);
+      if (last && /^(?:where|venue|location|place)\b/i.test(text) && label) last.location = show(label[1]).slice(0, 120);
+      else if (last && last.allDay && w.minutes !== null && (label || /^(?:from\s+)?\d/.test(text) || /\b(starts?|begins?|doors|from|at)\b/i.test(text)) && last.end - last.start <= 1.1 * DAY) setTime(last, w);
+      else if (last && wants) last.notes = [last.notes, show(text)].filter(Boolean).join('\n').slice(0, 1000);
+      else if (text.length < 70 && !/[.!?,]$/.test(text) && !/^(dear|hi|hello|thanks|thank you|kind regards|yours|best)\b/i.test(text)) heading = show(text.replace(/[:\s]+$/, ''));
+      continue;
+    }
+
+    let w;
+    let until = null;
+    if (range && +range[5] <= 31 && (range[4] || !/\d[:.]\d|\d\s*(?:am|pm)/i.test(range[0]))) {
+      const end = extractWhen(`${range[5]} ${range[6]} ${range[7] || ''}`, now).date;
+      const start = extractWhen(`${range[2]} ${range[3] || range[6]} ${range[7] || ''}`, now).date;
+      if (start !== null && end !== null && end > start && end - start < 60 * DAY) { until = addDays(end, 1); w = { date: start, minutes: null, endMinutes: null, rest: text.replace(range[0], ' ') }; }
+    }
+    w ||= extractWhen(text, now);
+    // The date the letter was written, or something already over.
+    if (w.date === null || w.date < today || w.date > today + 330 * DAY) continue;
+
+    const early = text.search(NUM_DATE);
+    const listed = item || (early >= 0 && early < 14);
+    const deadline = !until && new RegExp(`\\b(?:by|before|no later than|deadline(?: is)?|due)\\s*:?\\s+(?:${DAY_RE},?\\s+)?(?:the\\s+)?\\d`, 'i').test(text);
+    const same = out.find((e) => startOfDay(e.start) === w.date && !e.deadline);
+    if (same && !listed && !deadline) {
+      if (same.allDay && w.minutes !== null) setTime(same, w);
+      continue;
+    }
+    let title = tidyTitle(show(w.rest), people, meId);
+    if (title.length < 4) title = heading || tidyTitle(subject, people, meId) || 'From a letter';
+    const allDay = w.minutes === null || deadline;
+    const named = findPeople(show(text), people, meId).filter((p) => p !== 'all');
+    const e = {
+      type: 'event', title: `${deadline ? 'Deadline: ' : ''}${title}`.slice(0, 100), people: named.length ? named : everyone.length ? everyone : [meId],
+      start: w.date, end: until || addDays(w.date, 1), allDay: true, location: '', notes: '', deadline,
+    };
+    if (!allDay) setTime(e, w);
+    const wants = !deadline && show(text).match(/\b((?:bring|wear|pack)\b[^.]{3,100})/i);
+    if (wants) e.notes = capitalise(wants[1]);
+    out.push(e);
+  }
+
+  // Just the one: the subject line usually says it best.
+  if (out.length < 2 && single.type === 'event') {
+    const one = out[0];
+    return [{ location: '', notes: '', ...single, ...(one && { location: one.location, notes: one.notes, start: one.start, end: one.end, allDay: one.allDay }), ...(one && !subject && { title: one.title }) }];
+  }
+  return out.sort((a, b) => a.start - b.start).slice(0, 40);
+}
+
+function setTime(e, w) {
+  const day = startOfDay(e.start);
+  e.allDay = false;
+  e.start = day + w.minutes * 60e3;
+  e.end = day + (w.endMinutes !== null && w.endMinutes > w.minutes ? w.endMinutes : w.minutes + 60) * 60e3;
+}
+
+function tidyTitle(text, people, meId) {
+  let t = stripLeadingNames(text.replace(/[*_|]+/g, ' ').replace(/^[\s:,.–-]+/, '').replace(/^(?:(?:date|when|day)\s*:|dates?$)\s*/i, '').replace(/^please\s+(?!note|remember|be\b)/i, ''), people, meId);
+  t = t.replace(/^(?:please\s+(?:note|remember|be aware)(?:\s+that)?|just a reminder(?:\s+that)?|(?:a\s+)?reminder(?:\s+that)?:?|we (?:are|will be) (?:pleased|delighted|excited|holding|having|running)(?:\s+to\s+\w+)?|we (?:have|will have)|there (?:will be|is)|(?:the\s+)?(?:children|pupils|students) (?:will be|are)|(?:this|it) (?:will be|is)|(?:our|the|a|an)\s)\s*/i, '');
+  t = t.replace(/^(?:our|the|a|an)\s+/i, '');
+  t = t.replace(/^(?:hi|hello|dear)\b[^,]{0,30},\s*/i, '').replace(/^(?:this is\s+)?(?:just\s+)?(?:confirming|to confirm|confirmation of)\s+(?:your|the)?\s*/i, '');
+  t = t.split(/\s+(?:will|takes place|is being held)\b|\s+and will\b|(?<=\w{3})[.;!?](?:\s|$)|,\s+(?:so|and|when|where|please|which|with|from|starting)\b|\s+(?:so please|please|which|bring|wear)\b/i)[0];
+  t = t.replace(/\s+(?:will (?:be|take place|start|begin)|is|takes place|on|at|from|by|before|held|for|be|to)\s*$/i, '').replace(/\s+(?:will (?:be|take place|start|begin)|is|takes place)\s*$/i, '');
+  t = t.replace(/[\s:,.–-]+$/, '').replace(/\s+/g, ' ').trim();
+  return capitalise(t.length > 70 ? `${t.slice(0, 68).replace(/\s+\S*$/, '')}…` : t);
 }

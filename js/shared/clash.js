@@ -2,15 +2,17 @@
 // have something on and no parent is free to take them.
 
 import { occurrencesIn } from './recur.js';
+import { needsLift, liftFor } from './lifts.js';
 
 const overlap = (a, b) => a.start < b.end && b.start < a.end;
 
 // Returns [{ key, who: [person ids], events: [a, b], kind: 'double' | 'nobody-free', start }]
-export function clashes(people, events, from, to, tz) {
+// Whoever is giving a lift counts as being there too.
+export function clashes(people, events, from, to, tz, items = []) {
   const list = occurrencesIn(events, from, to, tz).filter((e) => !e.allDay);
-  const goes = (e, id) => e.people.includes('all') || e.people.includes(id);
+  const driver = new Map(list.map((e) => [e, liftFor(e, items, people, tz)]));
+  const goes = (e, id) => e.people.includes('all') || e.people.includes(id) || driver.get(e) === id;
   const parents = people.filter((p) => p.role === 'parent').map((p) => p.id);
-  const kids = people.filter((p) => p.role !== 'parent').map((p) => p.id);
   const out = [];
   for (let i = 0; i < list.length; i++) {
     const a = list[i];
@@ -20,10 +22,9 @@ export function clashes(people, events, from, to, tz) {
       // The same thing entered twice isn't a clash worth shouting about.
       if (who.length && a.title.toLowerCase() !== b.title.toLowerCase()) out.push({ key: `${a.id}-${b.id}-${a.start}`, kind: 'double', who, events: [a, b], start: b.start });
     }
-    const going = a.people.includes('all') ? [] : a.people;
-    if (parents.length && going.length && going.every((id) => kids.includes(id))) {
+    if (needsLift(a, people) && !driver.get(a)) {
       const busy = parents.map((p) => list.find((b) => b !== a && goes(b, p) && overlap(a, b)));
-      if (busy.every(Boolean)) out.push({ key: `free-${a.id}-${a.start}`, kind: 'nobody-free', who: going, events: [a, ...new Set(busy)], start: a.start });
+      if (busy.every(Boolean)) out.push({ key: `free-${a.id}-${a.start}`, kind: 'nobody-free', who: a.people, events: [a, ...new Set(busy)], start: a.start });
     }
   }
   return out;

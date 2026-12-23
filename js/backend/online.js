@@ -14,11 +14,11 @@ const TABLES = {
   people: {
     toRow: (p) => ({
       id: p.id, name: p.name, role: p.role, colour: p.colour, aliases: p.aliases || [],
-      good_times: p.goodTimes || [], note: p.note || null, birthday: p.birthday || null,
+      good_times: p.goodTimes || [], note: p.note || null, birthday: p.birthday || null, independent: p.independent || null,
     }),
     fromRow: (r) => ({
       id: r.id, name: r.name, role: r.role, colour: r.colour, aliases: r.aliases || [], goodTimes: r.good_times || [],
-      note: r.note || '', birthday: r.birthday || '',
+      note: r.note || '', birthday: r.birthday || '', independent: !!r.independent,
     }),
   },
   events: {
@@ -38,12 +38,12 @@ const TABLES = {
       id: x.id, from_person: x.from, to_person: x.to, kind: x.kind, text: x.text, created_at: iso(x.created),
       not_before: iso(x.notBefore), deliver_at: iso(x.deliverAt), delivered_at: iso(x.deliveredAt), status: x.status,
       reply: x.reply || null, replied_at: iso(x.repliedAt), chases: x.chases || 0, last_nudged_at: iso(x.lastNudgedAt),
-      urgent: !!x.urgent, self: !!x.self,
+      urgent: !!x.urgent, self: !!x.self, action: x.action || null,
     }),
     fromRow: (r) => ({
       id: r.id, from: r.from_person, to: r.to_person, kind: r.kind, text: r.text, created: ms(r.created_at),
       notBefore: ms(r.not_before), deliverAt: ms(r.deliver_at), deliveredAt: ms(r.delivered_at), status: r.status,
-      reply: r.reply, repliedAt: ms(r.replied_at), chases: r.chases, lastNudgedAt: ms(r.last_nudged_at), urgent: r.urgent, self: r.self,
+      reply: r.reply, repliedAt: ms(r.replied_at), chases: r.chases, lastNudgedAt: ms(r.last_nudged_at), urgent: r.urgent, self: r.self, action: r.action || null,
     }),
   },
   memories: {

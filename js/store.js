@@ -34,6 +34,7 @@ export const DEFAULT_PREFS = {
   pushMessages: true,
   pushEvents: true,
   pushWeek: true,
+  pushTomorrow: true,
 };
 
 // The demo family: Mum, Dad, and Charlie (oldest), Harry and Monty (youngest).
@@ -42,7 +43,7 @@ export function demoPeople() {
   return [
     { id: 'mum', name: 'Mum', role: 'parent', aliases: [], colour: PERSON_COLOURS[0], goodTimes: [[9 * 60 + 30, 10 * 60 + 30], [13 * 60, 14 * 60], [20 * 60, 21 * 60 + 30]] },
     { id: 'dad', name: 'Dad', role: 'parent', aliases: [], colour: PERSON_COLOURS[1], goodTimes: [[7 * 60, 7 * 60 + 45], [18 * 60 + 30, 21 * 60]] },
-    { id: 'charlie', name: 'Charlie', role: 'child', aliases: ['charles'], colour: PERSON_COLOURS[2], goodTimes: DEFAULT_GOOD_TIMES, note: 'Oldest. At university.' },
+    { id: 'charlie', name: 'Charlie', role: 'child', aliases: ['charles'], colour: PERSON_COLOURS[2], goodTimes: DEFAULT_GOOD_TIMES, note: 'Oldest. At university.', independent: true },
     { id: 'harry', name: 'Harry', role: 'child', aliases: [], colour: PERSON_COLOURS[3], goodTimes: [[7 * 60 + 15, 8 * 60], [16 * 60, 17 * 60], [19 * 60, 21 * 60]], note: 'Middle.' },
     { id: 'monty', name: 'Monty', role: 'child', aliases: ['mont'], colour: PERSON_COLOURS[4], goodTimes: [[7 * 60 + 15, 8 * 60], [15 * 60 + 45, 17 * 60], [18 * 60 + 30, 19 * 60 + 30]], note: 'Youngest.' },
   ];

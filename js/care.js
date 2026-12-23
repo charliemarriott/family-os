@@ -139,7 +139,7 @@ export function safetyRows() {
 // The ones this person can do something about: their own, and everyone's for parents.
 export function clashNudges(personId, ref = now()) {
   const me = store.person(personId);
-  return clashes(store.state.people, store.state.events, ref, ref + 7 * DAY)
+  return clashes(store.state.people, store.state.events, ref, ref + 7 * DAY, undefined, store.state.items)
     .filter((c) => me?.role === 'parent' || c.who.includes(personId)).slice(0, 3)
     .map((c) => ({ id: `clash-${c.key}`, icon: 'bell', title: clashText(c, nameOf), detail: `${fmtDate(c.start)}, ${fmtTime(c.start)}. Tap to sort it out.`, at: c.start, tone: 'todo', link: 'calendar' }));
 }
@@ -148,7 +148,7 @@ export function clashNudges(personId, ref = now()) {
 export function clashWith(event) {
   const near = occurrencesIn([event], event.start, event.start + 60 * DAY)[0] || event;
   const around = eventsFor('all', near.start - DAY, near.end + DAY).map((e) => ({ ...e, repeat: null }));
-  const c = clashes(store.state.people, around, near.start - DAY, near.end + DAY).find((x) => x.events.some((e) => e.id === event.id));
+  const c = clashes(store.state.people, around, near.start - DAY, near.end + DAY, undefined, store.state.items).find((x) => x.events.some((e) => e.id === event.id));
   return c ? `Careful: ${clashText(c, nameOf)}.` : '';
 }
 

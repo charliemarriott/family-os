@@ -58,6 +58,7 @@ export function openSheet(html, { locked = false } = {}) {
   const sheet = $('#sheet');
   sheet.innerHTML = `<div class="grab"></div>${html}`;
   sheet.hidden = false;
+  $('#toast').hidden = true; // it would cover the panel's buttons
   $('#scrim').hidden = false;
   $('#scrim').dataset.locked = locked ? '1' : '';
   const first = sheet.querySelector('input, textarea, button');

@@ -91,6 +91,18 @@ personal agents and photo storage.
 - **Recovery codes** for forgotten passwords.
 - **A "Get set up" list** on Today, different for each phone.
 
+## What's new in version six
+
+- **Lifts.** When the kids have something on, parents see who's taking them and
+  can settle it there: "I'll take them", "Ask Dad" or "No lift needed", for one
+  date or every time. Or say `I'll take Harry to football Thursday`.
+- **A yes gets things done.** `can Dad pick me up from the station Friday 5pm?`
+  goes into the calendar by itself when Dad says yes. "Yes, but..." doesn't.
+- **Unanswered questions** are asked again, twice at most, and the asker is told.
+- **The night before**, at 8pm: what's on, who's driving, what to bring and any
+  lift nobody has taken. Nothing is sent when tomorrow is empty.
+- **School letters.** Paste one and tick which of its dates to keep.
+
 ## Demo mode and online mode
 
 With no database, Family OS runs in **demo mode**: accounts and data live in
@@ -138,6 +150,7 @@ made automatically. See [docs/SETUP.md](docs/SETUP.md).
 | `js/app.js` | The screens and buttons |
 | `js/auth.js` | Sign in, sign up, joining a family |
 | `js/care.js` | Get set up, linked calendars, recently deleted, recovery code |
+| `js/lifts.js` | Who's taking the kids |
 | `js/ai.js` | The assistant |
 | `js/parser.js` | Understands what people type |
 | `js/brain.js` | Good moments, chasing, nudges and rundowns |

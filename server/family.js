@@ -24,6 +24,7 @@ const TABLES = {
   people: {
     name: text(40), role: oneOf('parent', 'child'), colour: (v) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v),
     aliases: (v) => Array.isArray(v) && v.length <= 20 && v.every(text(40)), good_times: goodTimes, note: maybe(text(500)), birthday: maybe(day),
+    independent: maybe(bool),
   },
   events: {
     title: text(200), people: ids, start_at: time, end_at: time, all_day: bool, location: maybe(text(200)), notes: maybe(text(4000)),
@@ -34,22 +35,25 @@ const TABLES = {
     from_person: id, to_person: id, kind: oneOf('ask', 'remind', 'tell'), text: text(2000), created_at: time, not_before: maybe(time),
     deliver_at: maybe(time), delivered_at: maybe(time), status: oneOf('queued', 'delivered', 'done'), reply: maybe(text(2000)), replied_at: maybe(time),
     chases: (v) => Number.isInteger(v) && v >= 0 && v < 10000, last_nudged_at: maybe(time), urgent: bool, self: bool,
+    action: maybe(json(4000)),
   },
   memories: { about: id, text: text(2000), private: bool, owner_person: maybe(id), source: text(20), created_at: time },
-  items: { kind: oneOf('shop', 'meal', 'chore', 'countdown'), data: json(20000) },
+  items: { kind: oneOf('shop', 'meal', 'chore', 'countdown', 'lift'), data: json(20000) },
 };
 const NAMES = Object.keys(TABLES);
-const JSONB = new Set(['good_times', 'data']);
+const JSONB = new Set(['good_times', 'data', 'action']);
+// Added later, so a phone still on an older version of the app won't send them.
+const OPTIONAL = new Set(['independent', 'action']);
 // Set once, when the row is made.
-const FIXED = { relays: ['from_person', 'to_person', 'created_at', 'self'], memories: ['owner_person', 'created_at', 'private'] };
+const FIXED = { relays: ['from_person', 'to_person', 'created_at', 'self', 'action'], memories: ['owner_person', 'created_at', 'private'] };
 
-const value = (k, v) => (JSONB.has(k) ? JSON.stringify(v) : v);
+const value = (k, v) => (JSONB.has(k) && v !== null ? JSON.stringify(v) : v);
 
 function clean(table, row, { partial = false } = {}) {
   const out = {};
   if (!row || typeof row !== 'object') throw new Refused(`${table}: nothing sent`);
   for (const [k, check] of Object.entries(TABLES[table])) {
-    if (!(k in row)) { if (partial) continue; throw new Refused(`${table}: missing ${k}`); }
+    if (!(k in row)) { if (partial || OPTIONAL.has(k)) continue; throw new Refused(`${table}: missing ${k}`); }
     if (partial && FIXED[table]?.includes(k)) continue;
     if (!check(row[k])) throw new Refused(`${table}: bad ${k}`);
     out[k] = row[k];
@@ -221,7 +225,7 @@ async function apply(c, me, table, change) {
   } else if (change.op === 'remove') {
     const where = `${SEE[table]} ${REMOVE[table] || ''}`;
     const { rowCount, rows } = await c.query(`delete from ${table} as x where ${where}${uses(where, 2)}${uses(where, 3)} and id = $4 returning to_jsonb(x) as data`, [...who, change.id]);
-    if (rowCount && table !== 'relays' && rows[0].data.kind !== 'shop') {
+    if (rowCount && table !== 'relays' && !['shop', 'lift'].includes(rows[0].data.kind)) {
       const { data } = rows[0];
       await c.query(`insert into trash (family_id, kind, id, data, owner_user, deleted_by) values ($1, $2, $3, $4, $5, $6)
         on conflict (family_id, kind, id) do update set data = excluded.data, owner_user = excluded.owner_user, deleted_by = excluded.deleted_by, deleted_at = now()`,

@@ -712,3 +712,19 @@ body.embed .auth { padding-top: 50px; }
 .how summary { cursor: pointer; font-weight: 600; }
 .how p { margin: 8px 0 0; color: var(--muted); line-height: 1.45; }
 .how + form { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 14px; }
+
+/* ---------- Lifts, letters ---------- */
+.nudge.has-row { flex-wrap: wrap; }
+.nudge.has-row .tx { flex: 1 1 60%; }
+.nudge .lift-row { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; margin: 2px 0 0; }
+.lift-pick { margin: 14px 0 6px; }
+.lift-pick .label { font-size: 13px; font-weight: 600; color: var(--muted); }
+.lift-pick .check { margin: 4px 0 0; }
+.if-yes { margin: 0 0 10px; }
+.found { display: grid; grid-template-columns: 22px 1fr; gap: 10px; padding: 12px 0 4px; }
+.found + .found { border-top: 1px solid var(--line); }
+.found > input { width: 20px; height: 20px; margin-top: 11px; accent-color: var(--accent); }
+.found .when { font-size: 14px; color: var(--muted); margin-top: 6px; }
+.found .chip.sm { min-height: 34px; font-size: 14px; }
+#emailText.short { min-height: 0; height: 84px; }
+.found input[name^="title"] { width: 100%; border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 10px; padding: 9px 11px; font: inherit; font-size: 16px; }

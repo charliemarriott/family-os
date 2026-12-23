@@ -6,12 +6,13 @@
 
 import { wall, fromWall, dayStart, dayKey, occurrencesIn } from '../js/shared/recur.js';
 import { clashes, clashText } from '../js/shared/clash.js';
+import { needsLift, liftFor, liftsToSort, liftsBy, bringNote } from '../js/shared/lifts.js';
+import { canChase, chaseGap } from '../js/shared/chase.js';
 
 const MIN = 60e3;
 const HOUR = 60 * MIN;
-// Remind again after three hours, then only once a day so it never becomes nagging.
-const chaseGap = (chases) => (chases < 3 ? 3 * HOUR : 20 * HOUR);
 const WEEK_HOUR = 18;
+const EVENING_HOUR = 20;
 const LATE = 6 * HOUR; // don't announce things that went stale while the server was away
 
 const clock = (ms, tz) => {
@@ -62,7 +63,7 @@ export function planFamily({ people, events, relays, items = [] }, members, now,
       push(r.to, 'pushMessages', `relay-${r.id}-0`, ...relayText(r, names), 'messages');
     } else if (r.status === 'delivered') {
       const quietFor = now - (r.lastNudgedAt ?? r.deliveredAt ?? 0);
-      if (r.kind === 'remind' && quietFor >= chaseGap(r.chases) && isGoodTime(person, events, now, tz)) {
+      if (canChase(r, now) && quietFor >= chaseGap(r) && isGoodTime(person, events, now, tz)) {
         updates.push({ id: r.id, was: { status: 'delivered', chases: r.chases }, patch: { chases: r.chases + 1, last_nudged_at: now } });
         push(r.to, 'pushMessages', `relay-${r.id}-${r.chases + 1}`, ...relayText(r, names), 'messages');
       } else if (quietFor < LATE) {
@@ -74,17 +75,23 @@ export function planFamily({ people, events, relays, items = [] }, members, now,
     }
   }
 
-  // An hour before anything with a time. Parents hear about the kids' things too.
+  // "Harry to Dentist at 3pm"
+  const kidsIn = (e) => list(e.people.map((x) => names[x]).filter(Boolean));
+  const lift = (e) => `${kidsIn(e)} to ${e.title} at ${clock(e.start, tz)}`;
+
+  // An hour before anything with a time. Parents hear about the kids' things
+  // too, or just the one taking them once that's settled.
   const parents = people.filter((p) => p.role === 'parent').map((p) => p.id);
   for (const e of occurrencesIn(events, now, now + HOUR + 1, tz)) {
     if (e.allDay || e.start <= now || e.start > now + HOUR) continue;
     const going = e.people.includes('all') ? people.map((p) => p.id) : e.people;
-    const kidsOnly = going.length > 0 && going.every((id) => byId[id]?.role !== 'parent');
-    for (const id of new Set([...going, ...(kidsOnly ? parents : [])])) {
+    const by = liftFor(e, items, people, tz);
+    const unsorted = !by && needsLift(e, people);
+    for (const id of new Set([...going, ...(by && by !== 'none' ? [by] : unsorted ? parents : [])])) {
       const mine = going.includes(id);
-      const who = mine ? '' : `${list(going.map((x) => names[x]).filter(Boolean))}: `;
+      const title = mine ? `${e.title} at ${clock(e.start, tz)}` : by ? `Take ${lift(e)}` : `${kidsIn(e)}: ${e.title} at ${clock(e.start, tz)}`;
       const left = Math.round((e.start - now) / MIN);
-      push(id, 'pushEvents', `event-${e.id}-${e.start}`, `${who}${e.title} at ${clock(e.start, tz)}`, `In ${left >= 55 ? 'an hour' : `${left} minutes`}${e.location ? `, ${e.location}` : ''}`, 'calendar');
+      push(id, 'pushEvents', `event-${e.id}-${e.start}`, title, `In ${left >= 55 ? 'an hour' : `${left} minutes`}${e.location ? `, ${e.location}` : ''}${unsorted && !mine ? '. Nobody’s down to take them.' : ''}`, 'calendar');
     }
   }
 
@@ -99,6 +106,10 @@ export function planFamily({ people, events, relays, items = [] }, members, now,
     const parts = [mine.length
       ? `${capital(list(mine.slice(0, 4).map((e) => (e.allDay ? e.title : `${e.title} ${clock(e.start, tz)}`))))}${mine.length > 4 ? ` and ${mine.length - 4} more` : ''}.`
       : 'Nothing in your calendar today.'];
+    const driving = liftsBy(person.id, people, events, items, d0, d1, tz);
+    if (driving.length) parts.push(`You’re taking ${list(driving.slice(0, 3).map(lift))}.`);
+    const open = person.role === 'parent' ? liftsToSort(people, events, items, now, d1, tz) : [];
+    if (open.length) parts.push(`Nobody’s taking ${list(open.slice(0, 2).map(lift))}.`);
     const dinner = items.find((x) => x.kind === 'meal' && x.date === today);
     if (dinner) parts.push(`Dinner: ${dinner.title}.`);
     const waiting = relays.filter((r) => r.to === person.id && r.status === 'delivered').length;
@@ -106,18 +117,41 @@ export function planFamily({ people, events, relays, items = [] }, members, now,
     push(person.id, 'pushRundown', `rundown-${today}`, `Good morning, ${person.name}`, parts.join(' '), 'today');
   }
 
+  // At 8pm, what tomorrow needs. Nothing is sent when there's nothing on.
+  if (wall(now, tz).h === EVENING_HOUR) {
+    const d2 = dayStart(now, tz, 2);
+    const next = occurrencesIn(events, d1, d2, tz);
+    const open = liftsToSort(people, events, items, d1, d2, tz);
+    for (const m of members) {
+      const person = byId[m.personId];
+      if (!person) continue;
+      const mine = next.filter((e) => isFor(e, person.id));
+      const driving = liftsBy(person.id, people, events, items, d1, d2, tz);
+      const parts = [];
+      if (person.role === 'parent' && open.length) parts.push(`Nobody’s taking ${list(open.slice(0, 2).map(lift))}${open.length > 2 ? `, and ${open.length - 2} more` : ''}.`);
+      if (driving.length) parts.push(`You’re taking ${list(driving.slice(0, 3).map(lift))}.`);
+      if (mine.length) parts.push(`${list(mine.slice(0, 4).map((e) => (e.allDay ? e.title : `${e.title} ${clock(e.start, tz)}`)))}${mine.length > 4 ? ` and ${mine.length - 4} more` : ''}.`);
+      // Parents hear what the younger ones need to bring as well.
+      const bring = next.filter((e) => mine.includes(e) || driving.includes(e) || (person.role === 'parent' && needsLift({ ...e, allDay: false }, people))).map((e) => [e, bringNote(e)]).filter(([, b]) => b);
+      for (const [e, b] of bring.slice(0, 2)) parts.push(`${e.title}: ${b[0].toLowerCase()}${b.slice(1)}.`);
+      if (parts.length) push(person.id, 'pushTomorrow', `tomorrow-${today}`, 'Tomorrow', parts.join(' '), 'today');
+    }
+  }
+
   // Sunday at 6pm, parents get the week ahead: how busy it is and what needs sorting.
   const w = wall(now, tz);
   if (w.wd === 0 && w.h === WEEK_HOUR) {
     const to = dayStart(now, tz, 8);
     const week = occurrencesIn(events, d1, to, tz).filter((e) => e.start >= d1);
-    const bad = clashes(people, events, d1, to, tz);
+    const bad = clashes(people, events, d1, to, tz, items);
+    const open = liftsToSort(people, events, items, d1, to, tz).length;
     const perDay = {};
     for (const e of week) perDay[dayKey(e.start, tz)] = (perDay[dayKey(e.start, tz)] || 0) + 1;
     const busiest = Object.entries(perDay).sort((a, b) => b[1] - a[1])[0];
     const weekday = (ms) => new Date(ms).toLocaleDateString('en-GB', { weekday: 'long', timeZone: tz });
     const parts = [week.length ? `${week.length} thing${week.length > 1 ? 's' : ''} on${busiest[1] > 2 ? `, busiest ${weekday(week.find((e) => dayKey(e.start, tz) === busiest[0]).start)}` : ''}.` : 'Nothing in the calendar yet.'];
     if (bad.length) parts.push(`${weekday(bad[0].start)}: ${clashText(bad[0], (id) => names[id] || 'Someone')}.${bad.length > 1 ? ` ${bad.length - 1} more to look at.` : ''}`);
+    if (open) parts.push(`${open} lift${open > 1 ? 's' : ''} to sort.`);
     const days = new Set(items.filter((x) => x.kind === 'meal' && x.date > today && x.date <= dayKey(to - HOUR, tz)).map((x) => x.date)).size;
     if (days < 7) parts.push(days ? `${7 - days} dinners to plan.` : 'No dinners planned.');
     for (const p of people.filter((x) => x.role === 'parent')) push(p.id, 'pushWeek', `week-${today}`, 'The week ahead', parts.join(' '), 'calendar');
@@ -139,14 +173,15 @@ export function nextWake({ people, events, relays }, members, now, tz = 'Europe/
     const person = byId[r.to];
     if (!person) continue;
     if (r.status === 'queued') moments.push(r.deliverAt ?? goodFrom(person, now));
-    else if (r.status === 'delivered' && r.kind === 'remind') moments.push(goodFrom(person, (r.lastNudgedAt ?? r.deliveredAt ?? now) + chaseGap(r.chases)));
+    else if (canChase(r, now)) moments.push(goodFrom(person, (r.lastNudgedAt ?? r.deliveredAt ?? now) + chaseGap(r)));
   }
   for (const e of occurrencesIn(events, now, now + 3 * 24 * HOUR, tz)) if (!e.allDay) moments.push(e.start - HOUR);
   for (const m of members) {
-    if (!byId[m.personId] || m.prefs?.pushRundown === false) continue;
-    const hour = +(m.prefs?.rundownHour ?? 7);
+    if (!byId[m.personId]) continue;
     const w = wall(now, tz);
-    moments.push(fromWall(w.y, w.mo, w.d, hour, 0, tz), fromWall(w.y, w.mo, w.d + 1, hour, 0, tz));
+    const daily = (hour) => moments.push(fromWall(w.y, w.mo, w.d, hour, 0, tz), fromWall(w.y, w.mo, w.d + 1, hour, 0, tz));
+    if (m.prefs?.pushRundown !== false) daily(+(m.prefs?.rundownHour ?? 7));
+    if (m.prefs?.pushTomorrow !== false) daily(EVENING_HOUR);
   }
   const parent = members.some((m) => byId[m.personId]?.role === 'parent' && m.prefs?.pushWeek !== false);
   if (parent) { const w = wall(now, tz); for (const plus of [(7 - w.wd) % 7, 7]) moments.push(fromWall(w.y, w.mo, w.d + plus, WEEK_HOUR, 0, tz)); }

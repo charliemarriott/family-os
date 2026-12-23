@@ -1,10 +1,10 @@
 // Family OS: the screens and buttons.
 
 import { store, PERSON_COLOURS, uid, demoData } from './store.js';
-import { interpret, parseEmail, startOfDay } from './parser.js';
+import { interpret, parseLetter, startOfDay } from './parser.js';
 import {
   now, tick, fmtTime, fmtDay, fmtDate, fmtAgo, fmtIn, eventWhen, nameOf, isFor, eventsFor, whoLabel,
-  createRelay, sendNow, answer, snooze, relayForRecipient, relayForSender, relayStatus, nudgesFor, rundownFor,
+  createRelay, sendNow, answer, snooze, relayForRecipient, relayForSender, relayStatus, nudgesFor, rundownFor, ifYes,
 } from './brain.js';
 import { $, esc, I, avatar, openSheet, closeSheet, forceCloseSheet, toast, markUndo, takeUndo, rebaseUndo, applyTheme } from './ui.js';
 import { pickBackend, hasOnline } from './backend/index.js';
@@ -17,6 +17,7 @@ import {
 } from './home.js';
 
 import { initCare, guideCard, linkedCalendarsCard, safetyRows, clashNudges, clashWith, careClick, careSubmit, isLinked, linkedName } from './care.js';
+import { initLifts, liftButtons, liftLabel, liftSection, liftClick, tryLift, liftAction } from './lifts.js';
 
 const DAY = 864e5;
 
@@ -150,10 +151,11 @@ function nudgeHTML(n) {
     ? `<button class="btn sm act" data-action="done" data-id="${r.id}">${I.check}Done</button>`
     : n.chore ? `<button class="btn sm act" data-action="chore-toggle" data-id="${n.chore}">${I.check}Done</button>` : '';
   const tag = n.link ? `a href="#${n.link}"` : 'div';
-  return `<${tag} class="nudge ${n.tone}">
+  return `<${tag} class="nudge ${n.tone}${n.lift ? ' has-row' : ''}">
     <span class="ic">${I[n.icon] || I.bell}</span>
     <span class="tx"><strong>${esc(n.title)}</strong><span>${esc(n.detail)}</span></span>
     ${action}
+    ${n.lift ? liftButtons(n.lift) : ''}
   </${n.link ? 'a' : 'div'}>`;
 }
 
@@ -210,7 +212,7 @@ function eventHTML(e, t = now()) {
   return `<button class="event ${past ? 'past' : ''}" style="--c:${eventColour(e)}" data-action="open-event" data-id="${e.id}" data-at="${e.start}">
     <span class="bar"></span>
     <span class="time">${e.allDay ? 'All day' : `${fmtTime(e.start)}<small>${fmtTime(e.end)}</small>`}</span>
-    <span class="tx"><strong>${esc(e.title)}</strong><span>${esc(whoLabel(e))}${e.location ? ` · ${esc(e.location)}` : ''}${e.repeat ? `<span class="src" title="${REPEATS[e.repeat]}">${I.rotate}</span>` : ''}${srcIcon(e)}</span></span>
+    <span class="tx"><strong>${esc(e.title)}</strong><span>${esc(whoLabel(e))}${e.location ? ` · ${esc(e.location)}` : ''}${liftLabel(e) ? ` · ${liftLabel(e)}` : ''}${e.repeat ? `<span class="src" title="${REPEATS[e.repeat]}">${I.rotate}</span>` : ''}${srcIcon(e)}</span></span>
     <span class="avatars">${e.people.slice(0, 3).map((p) => avatar(p, 'sm')).join('')}</span>
   </button>`;
 }
@@ -264,7 +266,7 @@ function renderCalendar() {
     ${chips}
     ${strip}
     <div class="row" style="margin-top:10px">
-      <button class="btn sm" data-action="email">${I.mail}Add from an email</button>
+      <button class="btn sm" data-action="email">${I.mail}Add from a letter or email</button>
       <button class="btn sm" data-action="ics-import">${I.share}Import .ics</button>
       <button class="btn sm" data-action="ics-export">${I.calendar}Export to my calendar</button>
       ${ui.calDay !== null ? '<button class="btn sm ghost" data-action="cal-day" data-day="">Show whole week</button>' : ''}
@@ -299,11 +301,12 @@ function msgToMeHTML(r) {
       actions = `<div class="row"><button class="btn sm" data-action="seen" data-id="${r.id}">${I.check}Got it</button></div>`;
     }
   }
-  const chased = !done && r.kind === 'remind' && r.chases ? ` · reminded ${r.chases === 1 ? 'again once' : r.chases + ' times'}` : '';
+  const chased = !done && r.chases ? ` · ${r.kind === 'ask' ? 'asked' : 'reminded'} ${r.chases === 1 ? 'again once' : r.chases + ' times'}` : '';
   return `<article class="card msg ${done ? 'done' : ''}">
     <div class="who">${avatar(r.self ? r.to : r.from)}<b>${r.self ? 'Your to-do' : esc(nameOf(r.from))}</b><time>${esc(fmtAgo(r.deliveredAt || r.created, t))}${chased}</time></div>
     <div class="lead">${esc(r.self ? 'You asked me to remind you' : lead)}</div>
     <div class="body">${esc(body)}</div>
+    ${ifYes(r) ? `<p class="hint if-yes">${esc(ifYes(r))}</p>` : ''}
     ${done ? `<div class="status done">${r.reply ? `You replied: “${esc(r.reply)}”` : r.kind === 'remind' ? 'Done' : 'Seen'}</div>` : actions}
   </article>`;
 }
@@ -548,7 +551,7 @@ function renderSettings() {
         ${isStandalone() ? `<span style="color:var(--accent)">${I.check}</span>` : `<span class="chev">${I.share}</span>`}
       </div>
       ${notifyRow()}
-      ${!backend.isDemo && ui.push === 'on' ? toggle('pushRundown', 'Morning rundown', `Your day at ${prefs.rundownHour}am`) + toggle('pushMessages', 'Messages and reminders', 'When it’s a good moment for you') + toggle('pushEvents', 'An hour before events', 'Parents hear about the kids’ ones too') + (p.role === 'parent' ? toggle('pushWeek', 'The week ahead', 'Sundays at 6pm, with any clashes') : '') : ''}
+      ${!backend.isDemo && ui.push === 'on' ? toggle('pushRundown', 'Morning rundown', `Your day at ${prefs.rundownHour}am`) + toggle('pushMessages', 'Messages and reminders', 'When it’s a good moment for you') + toggle('pushEvents', 'An hour before events', 'Parents hear about the kids’ ones too') + toggle('pushTomorrow', 'The night before', 'At 8pm, if there’s anything on tomorrow') + (p.role === 'parent' ? toggle('pushWeek', 'The week ahead', 'Sundays at 6pm, with any clashes') : '') : ''}
     </div>
 
     ${linkedCalendarsCard()}
@@ -714,6 +717,7 @@ function eventSheet(id, at) {
     <div class="row">${e.people.map((p) => avatar(p)).join('')}<span>${esc(whoLabel(e))}</span></div>
     ${e.location ? `<p>${esc(e.location)}</p>` : ''}
     ${e.notes ? `<p style="white-space:pre-line">${esc(e.notes)}</p>` : ''}
+    ${liftSection(e)}
     ${e.createdBy ? `<p class="hint">Added by ${esc(nameOf(e.createdBy))} ${src}</p>` : ''}
     ${isLinked(e) ? `<p class="hint">From ${esc(linkedName(e))}. Change it there and it updates here within a few hours.</p><div class="row end"><button class="btn primary" data-action="close">Done</button></div>` : `<div class="row end">
       ${e.repeat && e.occ
@@ -785,27 +789,29 @@ function saveEvent(form) {
   toast('Saved', `${e.title} · ${whoLabel(e)}`, { undo: true });
 }
 
-const EXAMPLE_EMAIL = `---------- Forwarded message ---------
-From: Smile Dental <reception@example.com>
-Sent: Monday, 14 December 2026 09:12
-Subject: Appointment reminder for Harry
+const EXAMPLE_EMAIL = `Subject: January news from Oakfield Primary
 
-Hello,
+Dear parents,
 
-This is a reminder that Harry has a check-up booked on Thursday 7th January at 4:15pm.
-Please arrive 10 minutes early.
+Here are the dates for next half term.
+
+- Tuesday 12 January: Years 5/6 trip to the science museum, 9am to 3:30pm. Please bring a packed lunch and a waterproof coat.
+- Friday 22 January: Monty's class assembly at 9:15am
+- Monday 15 to Friday 19 February: Half term
+
+Please return the trip form and £12.50 by Friday 8 January.
 
 Thanks,
-Smile Dental`;
+The school office`;
 
 function emailSheet(prefill = '') {
   openSheet(`
-    <h2>Add from an email</h2>
-    <p class="sub">Paste a booking or confirmation email and Family OS will pull out what’s happening and when.</p>
+    <h2>Add from a letter or email</h2>
+    <p class="sub">Paste a school letter, newsletter or booking and Family OS pulls out every date in it.</p>
     <form data-form="email">
       <div class="field">
-        <label for="emailText">The email</label>
-        <textarea id="emailText" name="email" placeholder="Paste the whole email here, including the subject line">${esc(prefill)}</textarea>
+        <label for="emailText">The letter or email</label>
+        <textarea id="emailText" name="email" placeholder="Paste all of it here">${esc(prefill)}</textarea>
       </div>
       <div class="row">
         <button class="btn primary" type="submit">Read it</button>
@@ -813,30 +819,38 @@ function emailSheet(prefill = '') {
       </div>
       <div id="emailPreview"></div>
     </form>
-    <p class="hint">It reads the first date it finds, so check it before adding.</p>`);
+    <p class="hint">It’s simple rules, not a person, so check what it found before adding.</p>`);
 }
 
-let pendingEmailEvent = null;
+let found = []; // what the letter had in it
 
 function emailPreview(text) {
-  const ctx = { people: store.state.people, meId: store.state.meId, now: now() };
-  const r = parseEmail(text, ctx);
+  found = parseLetter(text, { people: store.state.people, meId: store.state.meId, now: now() });
   const box = $('#emailPreview');
-  if (r.type !== 'event') {
-    pendingEmailEvent = null;
-    box.innerHTML = '<div class="preview">I couldn’t find a date in that email. Check it includes the day it’s on, like “Thursday 7th January”.</div>';
+  if (!found.length) {
+    box.innerHTML = '<div class="preview">I couldn’t find a date in that. Check it includes the day it’s on, like “Thursday 7th January”.</div>';
     return;
   }
-  pendingEmailEvent = r;
+  $('#emailText').rows = 3; $('#emailText').classList.add('short');
+  const have = (r) => store.state.events.some((e) => e.start === r.start && e.title.toLowerCase() === r.title.toLowerCase());
   box.innerHTML = `<div class="preview">
-    <div class="k">Found</div>
-    <div class="field" style="margin:8px 0 10px"><input id="emailTitle" value="${esc(r.title)}" aria-label="Title"></div>
-    <div>${esc(eventWhen({ ...r }, now()))}${r.allDay ? '' : ` to ${fmtTime(r.end)}`}</div>
-    <div class="chips" style="margin:8px 0 0;padding-left:0">
-      ${store.state.people.map((p) => `<button type="button" class="chip" data-action="email-person" data-id="${p.id}" aria-pressed="${r.people.includes(p.id) || r.people.includes('all')}">${avatar(p.id, 'sm')}${esc(p.name)}</button>`).join('')}
-    </div>
+    <div class="k">Found ${found.length === 1 ? 'one thing' : `${found.length} things`}</div>
+    ${found.map((r, i) => `<div class="found">
+      <input type="checkbox" name="pick" value="${i}" ${have(r) ? '' : 'checked'} aria-label="Add ${esc(r.title)}">
+      <div><input name="title${i}" value="${esc(r.title)}" aria-label="Title" maxlength="120">
+        <div class="when">${esc(foundWhen(r))}${r.location ? ` · ${esc(r.location)}` : ''}${have(r) ? ' · already in the calendar' : ''}</div>
+        ${r.notes ? `<div class="when">${esc(r.notes)}</div>` : ''}
+        <div class="chips wrap">${store.state.people.map((p) => `<button type="button" class="chip sm" data-action="email-person" data-id="${p.id}" data-n="${i}" aria-pressed="${r.people.includes(p.id) || r.people.includes('all')}">${esc(p.name)}</button>`).join('')}</div>
+      </div></div>`).join('')}
     <div class="row end" style="margin-top:12px"><button type="button" class="btn primary" data-action="email-add">Add to calendar</button></div>
   </div>`;
+  box.scrollIntoView({ block: 'nearest' });
+}
+
+function foundWhen(r) {
+  const last = addDays(r.end, -1);
+  if (r.allDay && startOfDay(last) > r.start) return `${fmtDay(r.start, now(), { long: true })} to ${fmtDay(last, now(), { long: true })}`;
+  return `${fmtDay(r.start, now(), { long: true })}${r.allDay ? ', all day' : `, ${fmtTime(r.start)} to ${fmtTime(r.end)}`}`;
 }
 
 function personSheet(id) {
@@ -862,8 +876,9 @@ function personSheet(id) {
           <option value="parent" ${p.role === 'parent' ? 'selected' : ''}>Parent</option>
           <option value="child" ${p.role !== 'parent' ? 'selected' : ''}>Son, daughter or anyone else</option>
         </select>
-        <p class="hint" style="margin:0">Parents get heads-ups about the kids’ appointments, like “Does Harry need a lift?”</p>
+        <p class="hint" style="margin:0">Parents get asked who’s taking the kids to things.</p>
       </div>
+      <label class="check"><input type="checkbox" name="independent" ${p.independent ? 'checked' : ''}> Gets around without a lift</label>
       <div class="field"><label>Good times to reach ${esc(p.name || 'them')}</label>
         <div class="times" id="timesList">
           ${(p.goodTimes || []).map(([a, b]) => timeRow(hhmm(a), hhmm(b))).join('')}
@@ -894,8 +909,10 @@ function handleInput(text, source = 'text') {
     toast(main, sub, { undo: true });
     return true;
   }
-  const r = interpret(text, ctx);
   snapshot();
+  const lift = tryLift(text);
+  if (lift) { render(); toast(...lift, { undo: true }); return true; }
+  const r = interpret(text, ctx);
 
   // Questions and "remember that..." go to the assistant; everything the
   // simple rules understand (events, messages, to-dos) is handled instantly.
@@ -922,7 +939,7 @@ function handleInput(text, source = 'text') {
   }
 
   if (r.type === 'relay') {
-    const made = createRelay({ from: store.state.meId, ...r });
+    const made = createRelay({ from: store.state.meId, ...r, action: r.kind === 'ask' ? liftAction(r.text) : null });
     store.save();
     if (r.self) {
       toast('Added to your to-dos', 'I’ll nudge you at good moments until it’s done.', { undo: true });
@@ -932,9 +949,9 @@ function handleInput(text, source = 'text') {
       const first = made[0];
       const when = first.status !== 'queued' ? 'now' : fmtIn(first.deliverAt, t);
       if (first.status === 'queued') {
-        toast(`Got it. I’ll ${verb} ${names} ${when}.`, 'That’s their next good moment, so it won’t interrupt.', { undo: true });
+        toast(`Got it. I’ll ${verb} ${names} ${when}.`, made[0].action ? 'If they say yes, the calendar updates itself.' : 'That’s their next good moment, so it won’t interrupt.', { undo: true });
       } else {
-        toast(`Sent. ${names} ${made.length > 1 ? 'are' : 'is'} usually free about now.`, '', { undo: true });
+        toast(`Sent. ${names} ${made.length > 1 ? 'are' : 'is'} usually free about now.`, made[0].action ? 'If they say yes, the calendar updates itself.' : '', { undo: true });
       }
     }
     render();
@@ -979,6 +996,13 @@ function setupComposer() {
       input.value = '';
       form.dataset.source = '';
     }
+  });
+  // A whole letter pasted in the box opens the letter reader instead.
+  input.addEventListener('paste', (ev) => {
+    const text = ev.clipboardData?.getData('text') || '';
+    if (text.length < 160 || ui.tab === 'ask') return;
+    ev.preventDefault();
+    emailSheet(text); emailPreview(text);
   });
   input.addEventListener('focus', () => { if (window.matchMedia('(max-width: 899px)').matches) document.body.classList.add('typing'); });
   input.addEventListener('blur', () => setTimeout(() => document.body.classList.remove('typing'), 100));
@@ -1070,7 +1094,7 @@ function onClick(ev) {
   const relay = id ? store.state.relays.find((r) => r.id === id) : null;
   // Buttons inside a tappable card shouldn't also follow the card's link.
   if (el.tagName === 'BUTTON' && el.closest('a[href]')) ev.preventDefault();
-  if (homeClick(a, el, id, ui) || careClick(a, el, id)) return;
+  if (homeClick(a, el, id, ui) || careClick(a, el, id) || liftClick(a, el, id)) return;
 
   switch (a) {
     case 'view-as': pickPersonSheet(); break;
@@ -1096,8 +1120,8 @@ function onClick(ev) {
       break;
     }
     case 'quick-reply':
-      snapshot(); answer(id, el.dataset.reply); render();
-      toast(`Sent to ${nameOf(relay.from)}`, `“${el.dataset.reply}”`, { undo: true });
+      snapshot();
+      { const did = answer(id, el.dataset.reply); render(); toast(`Sent to ${nameOf(relay.from)}`, did || `“${el.dataset.reply}”`, { undo: true }); }
       break;
     case 'send-now':
       sendNow(id); render(); toast(`Sent to ${nameOf(relay.to)} now`);
@@ -1143,23 +1167,29 @@ function onClick(ev) {
     case 'email': emailSheet(); break;
     case 'email-example': $('#emailText').value = EXAMPLE_EMAIL; emailPreview(EXAMPLE_EMAIL); break;
     case 'email-person': {
-      if (!pendingEmailEvent) break;
-      let list = pendingEmailEvent.people.includes('all') ? store.state.people.map((p) => p.id) : [...pendingEmailEvent.people];
+      const r = found[+el.dataset.n];
+      if (!r) break;
+      let list = r.people.includes('all') ? store.state.people.map((p) => p.id) : [...r.people];
       list = list.includes(id) ? list.filter((x) => x !== id) : [...list, id];
-      pendingEmailEvent.people = list.length ? list : [store.state.meId];
+      if (!list.length) { toast('Pick at least one person'); break; }
+      r.people = list;
       el.setAttribute('aria-pressed', String(list.includes(id)));
       break;
     }
     case 'email-add': {
-      if (!pendingEmailEvent) break;
+      const form = el.closest('form');
+      const picked = [...form.querySelectorAll('[name=pick]:checked')].map((x) => +x.value);
+      if (!picked.length) { toast('Tick at least one'); break; }
       snapshot();
-      const r = pendingEmailEvent;
-      const ev2 = { id: uid(), title: $('#emailTitle').value.trim() || r.title, people: r.people, start: r.start, end: r.end, allDay: r.allDay, source: 'email', createdBy: store.state.meId };
-      store.state.events.push(ev2);
-      store.save(); pendingEmailEvent = null; forceCloseSheet();
-      ui.calWeekStart = mondayOf(ev2.start); ui.calDay = null;
+      const made = picked.map((i) => ({
+        id: uid(), title: form.elements[`title${i}`].value.trim() || found[i].title, people: found[i].people.length === store.state.people.length ? ['all'] : found[i].people,
+        start: found[i].start, end: found[i].end, allDay: found[i].allDay, location: found[i].location, notes: found[i].notes, source: 'email', createdBy: store.state.meId, repeat: null, repeatUntil: null, skips: [],
+      }));
+      store.state.events.push(...made);
+      store.save(); found = []; forceCloseSheet();
+      ui.calWeekStart = mondayOf(made[0].start); ui.calDay = null;
       location.hash = '#calendar'; render();
-      toast(`Added: ${ev2.title}`, `${whoLabel(ev2)} · ${eventWhen(ev2)}`, { undo: true });
+      toast(made.length === 1 ? `Added: ${made[0].title}` : `Added ${made.length} things`, made.map(clashWith).find(Boolean) || (made.length === 1 ? `${whoLabel(made[0])} · ${eventWhen(made[0])}` : 'They’re all in the calendar.'), { undo: true });
       break;
     }
 
@@ -1357,14 +1387,14 @@ function onSubmit(ev) {
     const val = form.reply.value.trim();
     if (!val) return;
     const r = store.state.relays.find((x) => x.id === form.dataset.id);
-    snapshot(); answer(form.dataset.id, val); render();
-    toast(`Sent to ${nameOf(r.from)}`, `“${val}”`, { undo: true });
+    snapshot(); const did = answer(form.dataset.id, val); render();
+    toast(`Sent to ${nameOf(r.from)}`, did || `“${val}”`, { undo: true });
   }
 
   if (kind === 'event') { saveEvent(form); return; }
 
   if (kind === 'email') {
-    emailPreview(form.email.value);
+    emailPreview(form.elements.email.value);
   }
 
   if (kind === 'person') {
@@ -1377,12 +1407,12 @@ function onSubmit(ev) {
     snapshot();
     if (form.dataset.id) {
       const p = store.person(form.dataset.id);
-      Object.assign(p, { name, colour: form.colour.value, role: form.role.value, goodTimes, note: form.note.value.trim(), birthday: form.birthday.value });
+      Object.assign(p, { name, colour: form.colour.value, role: form.role.value, goodTimes, note: form.note.value.trim(), birthday: form.birthday.value, independent: form.independent.checked });
     } else {
       const base = name.toLowerCase().replace(/[^a-z0-9]+/g, '') || 'person';
       let pid = base; let n = 2;
       while (store.person(pid)) pid = base + n++;
-      store.state.people.push({ id: pid, name, aliases: [], colour: form.colour.value, role: form.role.value, goodTimes, note: form.note.value.trim(), birthday: form.birthday.value });
+      store.state.people.push({ id: pid, name, aliases: [], colour: form.colour.value, role: form.role.value, goodTimes, note: form.note.value.trim(), birthday: form.birthday.value, independent: form.independent.checked });
     }
     store.save(); forceCloseSheet(); render(); toast('Saved', '', { undo: true });
   }
@@ -1562,6 +1592,7 @@ async function start() {
   window.addEventListener('hashchange', () => { if (running) route(); });
   setupComposer();
   initHome({ render });
+  initLifts(render);
   initCare({ render: () => { if (running && !isTyping()) render(); } });
   document.addEventListener('keydown', onKey);
   if (new URLSearchParams(location.search).has('embed')) document.body.classList.add('embed');

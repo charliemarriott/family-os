@@ -13,10 +13,10 @@ const MIN = 60e3;
 const LONGEST = 5 * 864e5; // the queue holds messages for up to seven days
 
 const ms = (d) => (d == null ? null : +d);
-const event = (r) => ({ id: r.id, title: r.title, people: r.people, start: +r.start_at, end: +r.end_at, allDay: r.all_day, location: r.location, notes: r.notes, repeat: r.repeat, repeatUntil: ms(r.repeat_until), skips: r.skips, updated: +r.updated_at });
+const event = (r) => ({ id: r.id, title: r.title, people: r.people, start: +r.start_at, end: +r.end_at, allDay: r.all_day, location: r.location, notes: r.notes, source: r.source, repeat: r.repeat, repeatUntil: ms(r.repeat_until), skips: r.skips, updated: +r.updated_at });
 const relay = (r) => ({
   id: r.id, from: r.from_person, to: r.to_person, kind: r.kind, text: r.text, status: r.status, deliverAt: ms(r.deliver_at), deliveredAt: ms(r.delivered_at),
-  reply: r.reply, repliedAt: ms(r.replied_at), chases: r.chases, lastNudgedAt: ms(r.last_nudged_at), self: r.self,
+  reply: r.reply, repliedAt: ms(r.replied_at), chases: r.chases, lastNudgedAt: ms(r.last_nudged_at), self: r.self, action: r.action,
 });
 
 export async function familyCalendar(token) {
@@ -68,13 +68,13 @@ async function alerts(familyId, now) {
 
   const soon = new Date(now - 864e5).toISOString();
   const [people, events, relays, items] = await Promise.all([
-    query('select id, name, role, good_times from people where family_id = $1', [familyId]),
+    query('select id, name, role, good_times, independent from people where family_id = $1', [familyId]),
     query('select * from events where family_id = $1 and (end_at > $2 or (repeat is not null and (repeat_until is null or repeat_until > $2)))', [familyId, soon]),
     query("select * from relays where family_id = $1 and (status <> 'done' or replied_at > $2)", [familyId, soon]),
-    query("select id, kind, data from items where family_id = $1 and kind = 'meal'", [familyId]),
+    query("select id, kind, data from items where family_id = $1 and kind in ('meal', 'lift')", [familyId]),
   ]);
   const family = {
-    people: people.map((p) => ({ id: p.id, name: p.name, role: p.role, goodTimes: p.good_times })),
+    people: people.map((p) => ({ id: p.id, name: p.name, role: p.role, goodTimes: p.good_times, independent: p.independent })),
     events: events.map(event), relays: relays.map(relay), items: items.map((x) => ({ ...x.data, id: x.id, kind: x.kind })),
   };
   const { updates, pushes } = planFamily(family, members, now);

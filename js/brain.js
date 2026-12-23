@@ -7,13 +7,13 @@
 
 import { store, uid } from './store.js';
 import { startOfDay } from './parser.js';
-import { occurrencesIn } from './shared/recur.js';
+import { occurrencesIn, dayKey } from './shared/recur.js';
+import { needsLift, liftFor, liftsToSort, liftsBy, freeParents, liftId, bringNote } from './shared/lifts.js';
+import { canChase, chaseGap } from './shared/chase.js';
 
 const MIN = 60e3;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
-// How long before an unfinished reminder is raised again: three hours at first, then daily.
-const chaseGap = (chases) => (chases < 3 ? 3 * HOUR : 20 * HOUR);
 
 // ---------- Clock ----------
 // The settings let you "pretend it's" another time to try the prototype out.
@@ -122,7 +122,8 @@ export function whyThisMoment(personId, at) {
 }
 
 // ---------- Relays ----------
-export function createRelay({ from, to, kind, text, notBefore, urgent, self }) {
+// `plan` is what a yes would put in the calendar, `action` a lift it would settle.
+export function createRelay({ from, to, kind, text, notBefore, urgent, self, plan, action }) {
   const t = now();
   const created = [];
   for (const target of to) {
@@ -130,6 +131,7 @@ export function createRelay({ from, to, kind, text, notBefore, urgent, self }) {
       id: uid(), from, to: target, kind, text, created: t, notBefore: notBefore || null,
       deliverAt: null, deliveredAt: null, status: 'queued', reply: null, chases: 0, lastNudgedAt: null,
       urgent: !!urgent, self: !!self,
+      action: action || (plan ? { type: 'event', title: plan.title, start: plan.start, end: plan.end, allDay: plan.allDay, people: [...new Set([...plan.people, ...(plan.them ? [target] : [])])] } : null),
     };
     relay.deliverAt = urgent ? t : nextGoodMoment(target, Math.max(t, notBefore || 0));
     // If the good moment is in the next few minutes anyway, just send it now.
@@ -159,10 +161,10 @@ export function tick() {
         changed = true;
       }
     }
-    if (r.status === 'delivered' && r.kind === 'remind') {
+    if (r.status === 'delivered') {
       let guard = 0;
-      while (guard++ < 10) {
-        const next = nextGoodMoment(r.to, (r.lastNudgedAt || r.deliveredAt) + chaseGap(r.chases));
+      while (guard++ < 10 && canChase(r, t)) {
+        const next = nextGoodMoment(r.to, (r.lastNudgedAt || r.deliveredAt) + chaseGap(r));
         if (t < next) break;
         r.chases += 1;
         r.lastNudgedAt = next;
@@ -187,7 +189,89 @@ export function answer(id, reply) {
   r.status = 'done';
   r.reply = reply || null;
   r.repliedAt = now();
+  const did = r.action && isYes(reply) ? carryOut(r) : '';
   store.save();
+  return did;
+}
+
+// "Yes, but..." isn't a plain yes, so that's left for the two of them to sort out.
+export const isYes = (reply) => /^(yes|yeah|yep|yup|sure|ok|okay|of course|no problem|no worries|will do|happy to|can do|fine)\b/i.test((reply || '').trim())
+  && !/\b(but|unless|if|not|can['’]?t|cannot|won['’]?t|except|instead|late|later)\b/i.test(reply);
+
+// Does what was agreed, and says what that was.
+function carryOut(r) {
+  const a = r.action;
+  const s = store.state;
+  if (a.type === 'lift') {
+    const e = eventsFor('all', a.start, a.start + 1).find((x) => x.id === a.event && x.start === a.start);
+    if (!e) return 'That’s not in the calendar any more.';
+    const by = liftFor(e, s.items, s.people);
+    if (by && by !== r.to) return by === 'none' ? 'They don’t need a lift any more.' : `${nameOf(by)} has already said they’ll do it.`;
+    setLift(e, r.to);
+    return `You’re down to take ${whoLabel(e)} to ${e.title}.`;
+  }
+  if (a.type === 'event' && a.start && a.title) {
+    // Named after the message, so two phones can't add it twice.
+    if (s.events.some((e) => e.id === `r-${r.id}` || (e.start === a.start && e.title === a.title))) return '';
+    const people = (a.people || []).filter((p) => store.person(p));
+    s.events.push({ id: `r-${r.id}`, title: a.title, people: people.length ? people : [r.from], start: a.start, end: a.end, allDay: !!a.allDay, source: 'text', createdBy: r.from, repeat: null, repeatUntil: null, skips: [] });
+    return `It’s in the calendar: ${a.title}, ${eventWhen(a)}.`;
+  }
+  return '';
+}
+
+// What a yes will do, shown before they answer.
+export function ifYes(r) {
+  if (!r.action || r.status === 'done') return '';
+  if (r.action.type === 'lift') return 'Say yes and you’ll be down as taking them.';
+  return `Say yes and it goes in the calendar: ${r.action.title}, ${eventWhen(r.action)}.`;
+}
+
+// ---------- Lifts ----------
+export const liftOf = (e) => liftFor(e, store.state.items, store.state.people);
+export const wantsLift = (e) => needsLift(e, store.state.people);
+
+// `by` is a person, 'none', or null to go back to undecided.
+export function setLift(e, by, always = false) {
+  const s = store.state;
+  const day = dayKey(e.start);
+  const id = liftId(e, always ? null : day);
+  const same = (x) => x.kind === 'lift' && !x.day && x.source && x.source === e.source && x.title === e.title;
+  if (!by || always) s.items = s.items.filter((x) => !(x.kind === 'lift' && ((x.event === e.id && (always || x.day === day || !x.day)) || same(x)) && x.id !== id));
+  const old = s.items.find((x) => x.id === id);
+  if (!by) s.items = s.items.filter((x) => x.id !== id);
+  else if (old) Object.assign(old, { by, at: now() });
+  else {
+    const linked = e.source?.startsWith('feed:');
+    s.items.push({ id, kind: 'lift', event: e.id, day: always ? null : day, by, title: e.title, source: linked ? e.source : null, at: now() });
+  }
+  // Ones long gone aren't needed.
+  const old30 = dayKey(now() - 30 * DAY);
+  s.items = s.items.filter((x) => x.kind !== 'lift' || !x.day || x.day >= old30);
+  store.save();
+}
+
+// The question already out there about this lift, if there is one.
+export const liftAsked = (e) => store.state.relays.find((r) => r.status !== 'done' && r.action?.type === 'lift' && r.action.event === e.id && r.action.start === e.start && r.from === store.state.meId);
+
+export function askLift(e, to) {
+  return createRelay({
+    from: store.state.meId, to: [to], kind: 'ask', text: `if you can take ${whoLabel(e)} to ${e.title} on ${fmtDate(e.start)} at ${fmtTime(e.start)}`,
+    action: { type: 'lift', event: e.id, start: e.start }, urgent: e.start - now() < 3 * HOUR,
+  })[0];
+}
+
+// The kids' event someone means by "take Harry to football on Thursday".
+export function findLiftEvent(text, date = null) {
+  const words = (text.toLowerCase().match(/[a-z]{3,}/g) || []);
+  const names = store.state.people.filter((p) => words.includes(p.name.toLowerCase()) || (p.aliases || []).some((a) => words.includes(a.toLowerCase()))).map((p) => p.id);
+  const from = date === null ? now() : Math.max(date, now());
+  const list = eventsFor('all', from, date === null ? now() + 14 * DAY : date + DAY).filter((e) => e.start >= from && wantsLift(e));
+  const mine = list.filter((e) => e.people.some((p) => names.includes(p)));
+  const about = (e) => (e.title.toLowerCase().match(/[a-z]{3,}/g) || []).some((w) => words.includes(w));
+  return list.find((e) => about(e) && (!names.length || e.people.some((p) => names.includes(p))))
+    // "I'll take Harry on Thursday", when that's his only thing.
+    || (names.length && date !== null && mine.length === 1 ? mine[0] : null);
 }
 
 export function snooze(id) {
@@ -247,10 +331,10 @@ export function relayStatus(r, ref = now()) {
     return { tone: 'waiting', text: `Waiting for a good moment. Reaches ${to} ${fmtIn(r.deliverAt, ref)}, ${whyThisMoment(r.to, r.deliverAt)}.` };
   }
   if (r.status === 'delivered') {
-    const chased = r.chases ? ` Reminded again ${r.chases === 1 ? 'once' : r.chases + ' times'} since.` : '';
+    const chased = r.chases ? ` ${r.kind === 'ask' ? 'Asked again' : 'Reminded again'} ${r.chases === 1 ? 'once' : r.chases + ' times'} since.` : '';
     return { tone: 'delivered', text: `${to} got it ${fmtAgo(r.deliveredAt, ref)}.${chased}` };
   }
-  if (r.reply) return { tone: 'done', text: `${to} replied: “${r.reply}”` };
+  if (r.reply) return { tone: 'done', text: `${to} replied: “${r.reply}”${r.action && isYes(r.reply) ? ' and it’s sorted.' : ''}` };
   return { tone: 'done', text: r.kind === 'remind' ? `${to} has done it.` : `${to} has seen it.` };
 }
 
@@ -282,14 +366,18 @@ export function nudgesFor(personId, ref = now()) {
   }
 
   // Parents get a heads-up about the kids' appointments so nobody has to chase.
+  // Anything nobody is taking them to can be settled right there.
   if (me?.role === 'parent') {
-    const kids = store.state.people.filter((p) => p.role !== 'parent').map((p) => p.id);
-    const kidOnly = eventsFor('all', ref + HOUR, ref + 3 * DAY)
-      .filter((e) => !e.allDay && !e.people.includes('all') && e.people.every((p) => kids.includes(p)));
-    for (const e of kidOnly) {
-      const who = e.people.map(nameOf).join(' & ');
-      out.push({ id: `kid-${e.id}-${e.start}`, icon: 'car', title: `${who}: ${e.title}, ${eventWhen(e, ref).replace(/^(Today|Tomorrow), /, (m, d) => d.toLowerCase() + ' at ')}`, detail: `Does ${who} need a lift? Tap to see the calendar.`, at: e.start, tone: 'later', link: 'calendar' });
+    const { people, events, items } = store.state;
+    for (const e of liftsToSort(people, events, items, ref, ref + 3 * DAY)) {
+      const asked = liftAsked(e);
+      const free = freeParents(e, people, events, items);
+      const hint = asked ? `You’ve asked ${nameOf(asked.to)}. No answer yet.` : free.length === 1 ? `Only ${free[0].id === personId ? 'you are' : `${free[0].name} is`} free then.` : free.length ? 'Who’s taking them?' : 'No parent is free then.';
+      out.push({ id: `lift-${e.id}-${e.start}`, icon: 'car', title: `${whoLabel(e)}: ${e.title}, ${eventWhen(e, ref)}`, detail: hint, at: e.start, tone: e.start - ref < DAY ? 'todo' : 'soon', lift: { event: e.id, start: e.start, asked: !!asked } });
     }
+  }
+  for (const e of liftsBy(personId, store.state.people, store.state.events, store.state.items, ref, ref + 3 * DAY)) {
+    out.push({ id: `take-${e.id}-${e.start}`, icon: 'car', title: `Take ${whoLabel(e)} to ${e.title}`, detail: `${eventWhen(e, ref)}${e.location ? ` · ${e.location}` : ''}`, at: e.start, tone: e.start - ref < 3 * HOUR ? 'now' : 'later', link: 'calendar' });
   }
 
   // Things people asked this person to do that aren't done yet.
@@ -301,6 +389,11 @@ export function nudgesFor(personId, ref = now()) {
   // Answers to things this person asked.
   for (const r of store.state.relays.filter((x) => x.from === personId && x.status === 'done' && x.reply && ref - (x.repliedAt || 0) < 2 * DAY)) {
     out.push({ id: `rep-${r.id}`, icon: 'reply', title: `${nameOf(r.to)} replied`, detail: `“${r.reply}” · You asked ${r.text}`, at: r.repliedAt, tone: 'info', link: 'messages' });
+  }
+
+  // Questions that have gone quiet.
+  for (const r of store.state.relays.filter((x) => x.from === personId && !x.self && x.kind === 'ask' && x.status === 'delivered' && ref - x.deliveredAt > 20 * HOUR && ref - x.deliveredAt < 5 * DAY)) {
+    out.push({ id: `quiet-${r.id}`, icon: 'clock', title: `No answer from ${nameOf(r.to)} yet`, detail: `You asked ${r.text}`, at: r.deliveredAt, tone: 'info', link: 'messages' });
   }
 
   const order = { now: 0, todo: 1, soon: 2, info: 3, later: 4 };
@@ -327,9 +420,19 @@ export function rundownFor(personId, ref = now()) {
     lines.push(`You’ve got ${timed.length === 1 ? 'one thing' : timed.length + ' things'} on: ${joinList(list)}.`);
   }
 
+  const { people, events, items } = store.state;
+  const lift = (e) => `${whoLabel(e)} to ${e.title.toLowerCase()} at ${fmtTime(e.start)}`;
+  const driving = liftsBy(personId, people, events, items, day0, day0 + DAY);
+  if (driving.length) lines.push(`You’re taking ${joinList(driving.map(lift))}.`);
+  const open = me?.role === 'parent' ? liftsToSort(people, events, items, ref, day0 + 2 * DAY) : [];
+  for (const [when, list] of [['today', open.filter((e) => e.start < day0 + DAY)], ['tomorrow', open.filter((e) => e.start >= day0 + DAY)]]) {
+    if (list.length) lines.push(`Nobody’s down to take ${joinList(list.slice(0, 3).map(lift))} ${when}.`);
+  }
+  for (const e of mine.filter(bringNote).slice(0, 2)) lines.push(`For ${e.title.toLowerCase()}: ${bringNote(e).toLowerCase()}.`);
+
   // What the rest of the family is up to today, briefly.
   const others = eventsFor('all', day0, day0 + DAY)
-    .filter((e) => !e.allDay && !isFor(e, personId))
+    .filter((e) => !e.allDay && !isFor(e, personId) && !driving.some((x) => x.id === e.id && x.start === e.start))
     .slice(0, 3)
     .map((e) => `${whoLabel(e)}: ${e.title.toLowerCase()} at ${fmtTime(e.start)}`);
   if (others.length) lines.push(`Around the family: ${joinList(others)}.`);

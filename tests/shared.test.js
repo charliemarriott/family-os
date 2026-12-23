@@ -7,6 +7,8 @@ import { buildIcs, readRule } from '../js/shared/ics.js';
 import { diff, merge, byId } from '../js/backend/sync.js';
 import { planFamily, nextWake, isGoodTime } from '../server/plan.js';
 import { clashes, clashText } from '../js/shared/clash.js';
+import { liftsToSort, bringNote } from '../js/shared/lifts.js';
+import { canChase } from '../js/shared/chase.js';
 import { readCalendar, isPublic, cleanUrl } from '../server/feeds.js';
 import { encrypt, allowedEndpoint, makeVapidKeys, vapidHeader } from '../server/webpush.js';
 
@@ -90,7 +92,7 @@ test('events are announced an hour before, to parents too', () => {
 
 test('the next wake-up is exactly when something is due', () => {
   const now = at(2026, 5, 6, 9);
-  const none = members.map((m) => ({ ...m, prefs: { pushRundown: false, pushWeek: false } }));
+  const none = members.map((m) => ({ ...m, prefs: { pushRundown: false, pushWeek: false, pushTomorrow: false } }));
   assert.equal(nextWake({ people, events: [], relays: [] }, none, now), null);
   assert.equal(nextWake({ people, events: [], relays: [] }, members, now), at(2026, 5, 7, 7));
   assert.equal(nextWake({ people, events: [ev(at(2026, 5, 6, 12), 1)], relays: [] }, members, now), at(2026, 5, 6, 11));
@@ -133,7 +135,7 @@ test('parents get the week ahead on Sunday at six', () => {
   const e = { ...ev(at(2026, 5, 12, 16), 1), id: 'a' }; const b = { ...ev(at(2026, 5, 12, 16), 1), id: 'b', title: 'Football' };
   const { pushes } = planFamily({ people, events: [e, b], relays: [], items: [{ kind: 'meal', date: '2026-05-11' }] }, members, sunday);
   assert.deepEqual(pushes.map((p) => [p.userId, p.key, p.body]), [['u-jo', 'week-2026-05-10', '2 things on. Tuesday: Sam has Swimming and Football at the same time. 6 dinners to plan.']]);
-  assert.equal(nextWake({ people, events: [], relays: [] }, [{ ...members[0], prefs: { pushRundown: false } }], at(2026, 5, 6, 9)), sunday);
+  assert.equal(nextWake({ people, events: [], relays: [] }, [{ ...members[0], prefs: { pushRundown: false, pushTomorrow: false } }], at(2026, 5, 6, 9)), sunday);
 });
 
 const vcal = (...events) => ['BEGIN:VCALENDAR', 'VERSION:2.0', ...events.flatMap((e) => ['BEGIN:VEVENT', ...e, 'END:VEVENT']), 'END:VCALENDAR'].join('\r\n');
@@ -158,6 +160,46 @@ test('linked calendars can only be on the public internet', () => {
   for (const ip of ['142.250.180.14', '2a00:1450:4009:80b::200e']) assert.equal(isPublic(ip), true, ip);
   assert.equal(cleanUrl(' webcal://p01.icloud.com/x '), 'https://p01.icloud.com/x');
   for (const bad of ['', 'file:///etc/passwd', 'https://127.0.0.1/x', 'https://[::1]/x', 'https://localhost/x', 'https://a.com:8080/x', 'https://2130706433/']) assert.throws(() => cleanUrl(bad), undefined, bad);
+});
+
+test('lifts: asked once, settled, and counted as busy', () => {
+  const e = { ...ev(at(2026, 5, 7, 16), 1, { repeat: 'week' }), id: 'swim' };
+  const list = (items, events = [e], who = people) => liftsToSort(who, events, items, at(2026, 5, 6), at(2026, 5, 16), TZ).map((x) => dayKey(x.start, TZ));
+  const lift = (o) => ({ id: 'l', kind: 'lift', event: 'swim', day: null, by: 'jo', ...o });
+  assert.deepEqual(list([]), ['2026-05-07', '2026-05-14']);
+  assert.deepEqual(list([lift({ day: '2026-05-07' })]), ['2026-05-14']);
+  assert.deepEqual(list([lift()]), []);
+  assert.deepEqual(list([lift({ by: 'none' })]), []);
+  assert.deepEqual(list([lift({ by: 'gone' })]), ['2026-05-07', '2026-05-14']); // whoever it was has left
+  assert.deepEqual(list([], [e], people.map((p) => ({ ...p, independent: true }))), []);
+  // Linked calendars give every date its own id, so "every time" goes by name.
+  const fed = [{ ...e, id: 'f1', repeat: null, source: 'feed:x' }, { ...e, id: 'f2', repeat: null, source: 'feed:x', start: e.start + 7 * DAY, end: e.end + 7 * DAY }];
+  assert.deepEqual(list([lift({ event: 'f1', source: 'feed:x', title: 'Swimming' })], fed), []);
+  // The driver can't be somewhere else, and a settled lift isn't a clash.
+  const meeting = { ...e, id: 'm', title: 'Meeting', people: ['jo'], repeat: null };
+  const kinds = (items) => clashes(people, [{ ...e, repeat: null }, meeting], e.start - HOUR, e.end + HOUR, TZ, items).map((c) => c.kind);
+  assert.deepEqual([kinds([]), kinds([lift()]), kinds([lift({ by: 'none' })])], [['nobody-free'], ['double'], []]);
+  assert.equal(bringNote({ notes: 'See you there. Please bring a packed lunch and a coat.' }), 'Bring a packed lunch and a coat');
+});
+
+test('notifications know who is driving, and look ahead at 8pm', () => {
+  const e = { ...ev(at(2026, 5, 7, 16), 1), id: 'swim', notes: 'Bring goggles' };
+  const two = [...people, { id: 'al', name: 'Al', role: 'parent' }]; const all = [...members, { userId: 'u-al', personId: 'al', prefs: {} }];
+  const plan = (items, now) => planFamily({ people: two, events: [e], relays: [], items }, all, now).pushes.map((p) => [p.userId, p.title, p.body]);
+  const mine = [{ kind: 'lift', event: 'swim', day: '2026-05-07', by: 'al' }];
+  assert.deepEqual(plan([], e.start - HOUR), [['u-sam', 'Swimming at 4pm', 'In an hour'], ['u-jo', 'Sam: Swimming at 4pm', 'In an hour. Nobody’s down to take them.'], ['u-al', 'Sam: Swimming at 4pm', 'In an hour. Nobody’s down to take them.']]);
+  assert.deepEqual(plan(mine, e.start - HOUR), [['u-sam', 'Swimming at 4pm', 'In an hour'], ['u-al', 'Take Sam to Swimming at 4pm', 'In an hour']]);
+  const eve = at(2026, 5, 6, 20);
+  assert.deepEqual(plan([], eve), [['u-jo', 'Tomorrow', 'Nobody’s taking Sam to Swimming at 4pm. Swimming: bring goggles.'], ['u-sam', 'Tomorrow', 'Swimming 4pm. Swimming: bring goggles.'], ['u-al', 'Tomorrow', 'Nobody’s taking Sam to Swimming at 4pm. Swimming: bring goggles.']]);
+  assert.deepEqual(plan(mine, eve)[2], ['u-al', 'Tomorrow', 'You’re taking Sam to Swimming at 4pm. Swimming: bring goggles.']);
+  assert.deepEqual(plan([], at(2026, 5, 8, 20)), []); // nothing on, nothing sent
+});
+
+test('unanswered questions are asked again twice, then left', () => {
+  const r = relay({ kind: 'ask', status: 'delivered', deliveredAt: 0, lastNudgedAt: 0, chases: 0 });
+  assert.ok(canChase(r, 1)); assert.ok(!canChase({ ...r, chases: 2 }, 1));
+  assert.ok(!canChase({ ...r, action: { start: 5 } }, 6)); assert.ok(canChase({ ...r, action: { start: 5 } }, 4));
+  assert.ok(!canChase({ ...r, kind: 'tell' }, 1)); assert.ok(canChase({ ...r, kind: 'remind', chases: 9 }, 1));
 });
 
 test('a phone can read an encrypted notification', async () => {
