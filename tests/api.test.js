@@ -239,6 +239,95 @@ test('linked calendars fill themselves in', options, async () => {
   } finally { net.get = real; }
 });
 
+test('someone’s own assistant (Muse) can use Family OS as them', options, async () => {
+  const { Client } = await import('@modelcontextprotocol/client');
+  const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/client');
+  const { Client: OldClient } = await import('@modelcontextprotocol/sdk/client/index.js');
+  const { StreamableHTTPClientTransport: OldTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
+  const connect = async (key, C = Client, T = StreamableHTTPClientTransport) => {
+    const c = new C({ name: 'test', version: '1' });
+    await c.connect(new T(new URL(`${origin}/api/mcp`), { requestInit: { headers: { Authorization: `Bearer ${key}` } } }));
+    c.use = async (name, args = {}) => { const r = await c.callTool({ name, arguments: args }); const { text } = r.content[0]; if (r.isError) throw new Error(text); return JSON.parse(text); };
+    return c;
+  };
+  assert.equal((await fetch(`${origin}/api/mcp`, { method: 'POST', body: '{}' })).status, 401);
+  assert.equal((await stranger.call('assistant/new', {})).status, 401);
+  assert.equal((await jo.call('assistant')).on, false);
+  const { key } = await jo.call('assistant/new', { canChange: true });
+  assert.equal((await db.query('select hash from assistant_keys'))[0].hash.includes(key.slice(4)), false);
+  await assert.rejects(connect(`fos_${'0'.repeat(48)}`));
+
+  // Muse may use either the older or the newer version of the standard.
+  const old = await connect(key, OldClient, OldTransport);
+  assert.ok((await old.listTools()).tools.length === 12);
+  assert.equal((await old.use('whats_on')).you_are_acting_for, 'jo');
+  await old.close();
+
+  const muse = await connect(key);
+  const { tools } = await muse.listTools();
+  assert.deepEqual(tools.filter((t) => t.annotations.readOnlyHint).map((t) => t.name).sort(), ['messages', 'search_family', 'shopping_list', 'whats_on']);
+
+  // Dates are on a UK clock, summer and winter, and adding twice does nothing.
+  const v = (await sam.load()).rev;
+  const { added } = await muse.use('add_event', { title: 'parents’ evening', start: '2031-07-01T18:00', people: ['Jo', 'sam'] });
+  assert.equal(added.title, 'Parents’ evening');
+  const row = (await sam.load()).tables.events.find((e) => e.id === added.id);
+  assert.deepEqual([row.start_at, row.end_at, row.source, row.created_by], ['2031-07-01T17:00:00.000Z', '2031-07-01T18:00:00.000Z', 'muse', 'jo']);
+  assert.notEqual((await sam.load()).rev, v);
+  assert.ok((await muse.use('add_event', { title: 'Parents’  Evening', start: '2031-07-01T17:00:00Z', people: ['everyone'] })).already_there);
+  assert.match((await muse.use('add_event', { title: 'Gym', start: '2031-07-01T18:30', people: ['me'] })).careful[0], /same time/);
+  const trip = (await muse.use('add_event', { title: 'Trip', start: '2031-03-29', end: '2031-03-31', people: ['everyone'] })).added; // the clocks change in the middle
+  assert.deepEqual([trip.date, trip.last_date], ['2031-03-29', '2031-03-31']);
+  const moved = (await muse.use('change_event', { id: trip.id, start: '2031-04-05' })).changed;
+  assert.deepEqual([moved.date, moved.last_date], ['2031-04-05', '2031-04-07']);
+  const club = (await muse.use('add_event', { title: 'Chess', start: '2031-01-06T16:00', people: ['sam'], repeat: 'week', repeat_until: '2031-02-03' })).added;
+  await muse.use('remove_event', { id: club.id, only_date: '2031-01-13' });
+  await muse.use('change_event', { id: club.id, start: '2031-01-20T16:30' });
+  const week = async (from) => (await muse.use('whats_on', { from, days: 7, person: 'sam' })).events.filter((e) => e.title === 'Chess').map((e) => e.start);
+  assert.deepEqual([await week('2031-01-06'), await week('2031-01-13'), await week('2031-02-03'), await week('2031-02-10')], [['2031-01-06T16:30'], [], ['2031-02-03T16:30'], []]);
+  for (const id of [added.id, trip.id, club.id]) await muse.use('remove_event', { id });
+  assert.ok((await jo.call('trash')).trash.some((t) => t.id === added.id));
+  await assert.rejects(muse.use('add_event', { title: 'x', start: '2031-02-30', people: ['me'] }), /isn’t a date/);
+  await assert.rejects(muse.use('add_event', { title: 'x', start: '2031-02-03', people: ['Bob'] }), /nobody called “Bob”.*jo, sam/);
+
+  // Linked calendars stay read-only.
+  const linked = (await jo.load()).tables.events.find((e) => e.source?.startsWith('feed:'));
+  await assert.rejects(muse.use('remove_event', { id: linked.id }), /linked calendar/);
+
+  assert.deepEqual(await muse.use('add_shopping', { items: ['oat milk', 'Oat Milk', 'bread'] }), { added: ['Oat milk', 'Bread'], already_there: 1 });
+  assert.deepEqual(await muse.use('tick_shopping', { items: ['bread', 'gold'] }), { ticked: ['Bread'], not_on_the_list: ['gold'] });
+  await muse.use('add_shopping', { items: ['bread'] }); // back on, not twice
+  const shop = (await sam.load()).tables.items.filter((i) => i.kind === 'shop');
+  assert.deepEqual(shop.map((i) => [i.data.text, i.data.cat, i.data.done]).sort(), [['Bread', 'Bakery', false], ['Oat milk', 'Fridge', false]]);
+  await muse.use('plan_dinner', { date: '2031-01-06', dinner: 'curry' });
+  assert.equal((await muse.use('plan_dinner', { date: '2031-01-06', dinner: 'pie' })).instead_of, 'Curry');
+
+  // Messages: as themselves, and nobody else's. Private memories never.
+  await muse.use('message_family', { to: 'sam', kind: 'ask', text: 'about the car' });
+  assert.ok((await muse.use('message_family', { to: 'sam', kind: 'ask', text: 'About the car' })).already_waiting);
+  const { key: samKey } = await sam.call('assistant/new', { canChange: false });
+  const samMuse = await connect(samKey);
+  assert.equal((await samMuse.listTools()).tools.length, 4);
+  await assert.rejects(samMuse.use('add_shopping', { items: ['sweets'] }));
+  assert.equal((await samMuse.use('messages')).waiting_for_you.length, 0); // still waiting for a good moment
+  await db.query("update relays set status = 'delivered' where text = 'about the car'");
+  const [ask] = (await samMuse.use('messages')).waiting_for_you;
+  assert.deepEqual([ask.from, ask.text], ['jo', 'about the car']);
+  await assert.rejects(muse.use('answer_message', { id: ask.id, reply: 'forged' }), /No message/);
+  const samNow = await connect((await sam.call('assistant/new', {})).key);
+  await samNow.use('answer_message', { id: ask.id, reply: 'Fine' });
+  assert.equal((await muse.use('messages')).you_sent.find((m) => m.id === ask.id).reply, 'Fine');
+  await jo.sync({ relays: [{ op: 'remove', id: ask.id }] });
+  assert.deepEqual((await muse.use('search_family', { words: 'shared' })).notes.map((n) => n.text), ['shared']);
+  assert.deepEqual((await muse.use('search_family', { words: 'secret' })).notes, []);
+
+  // A replaced or removed key stops at once.
+  await assert.rejects(samMuse.use('messages'));
+  assert.ok((await jo.call('assistant')).lastUsedAt);
+  await jo.call('assistant/remove', {});
+  await assert.rejects(muse.use('whats_on'));
+});
+
 test('the calendar link', options, async () => {
   const { url } = await jo.call('calendar-link', { on: true });
   const res = await fetch(url); const ics = await res.text();
@@ -276,9 +365,11 @@ test('guessing passwords is slowed down', options, async () => {
 });
 
 test('when the owner leaves someone takes over, and the last one out clears up', options, async () => {
+  await jo.call('assistant/new', {});
   await jo.call('family/leave', {});
   assert.equal((await jo.load()).family, null);
   assert.equal((await db.query('select 1 from trash where owner_user is not null')).length, 0);
+  assert.equal((await db.query("select 1 from assistant_keys k join \"user\" u on u.id = k.user_id where u.email = 'jo@example.com'")).length, 0);
   assert.equal((await jo.call('sync', { familyId: sam.familyId, changes: {} })).left, true);
   const d = await sam.load();
   assert.equal(d.family.createdBy, d.user.id);

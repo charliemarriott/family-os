@@ -154,6 +154,7 @@ export async function leaveFamily(me, { deleteAccount = false } = {}) {
       await bump(c, me.familyId);
     }
     await c.query('delete from push_subscriptions where user_id = $1', [me.userId]);
+    await c.query('delete from assistant_keys where user_id = $1', [me.userId]);
     if (deleteAccount) await c.query('delete from "user" where id = $1', [me.userId]);
   });
 }

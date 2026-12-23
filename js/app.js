@@ -17,6 +17,7 @@ import {
 } from './home.js';
 
 import { initCare, guideCard, linkedCalendarsCard, safetyRows, clashNudges, clashWith, careClick, careSubmit, isLinked, linkedName } from './care.js';
+import { initMuse, museCard, museClick } from './muse.js';
 
 const DAY = 864e5;
 
@@ -551,6 +552,7 @@ function renderSettings() {
       ${!backend.isDemo && ui.push === 'on' ? toggle('pushRundown', 'Morning rundown', `Your day at ${prefs.rundownHour}am`) + toggle('pushMessages', 'Messages and reminders', 'When it’s a good moment for you') + toggle('pushEvents', 'An hour before events', 'Parents hear about the kids’ ones too') + (p.role === 'parent' ? toggle('pushWeek', 'The week ahead', 'Sundays at 6pm, with any clashes') : '') : ''}
     </div>
 
+    ${museCard()}
     ${linkedCalendarsCard()}
     ${backend.isDemo ? '' : calendarLinkCard()}
 
@@ -702,7 +704,7 @@ function eventSheet(id, at) {
   const base = store.state.events.find((x) => x.id === id);
   if (!base) return;
   const e = occurrenceAt(base, at);
-  const src = { email: 'from an email', voice: 'from a voice note', text: 'from a quick text', ai: 'by the assistant', import: 'from a calendar file' }[e.source] || '';
+  const src = { email: 'from an email', voice: 'from a voice note', text: 'from a quick text', ai: 'by the assistant', import: 'from a calendar file', muse: 'through Muse' }[e.source] || '';
   const day = fmtDay(e.start, now(), { long: true });
   const lastDay = addDays(e.end, -1);
   const when = e.allDay
@@ -1070,7 +1072,7 @@ function onClick(ev) {
   const relay = id ? store.state.relays.find((r) => r.id === id) : null;
   // Buttons inside a tappable card shouldn't also follow the card's link.
   if (el.tagName === 'BUTTON' && el.closest('a[href]')) ev.preventDefault();
-  if (homeClick(a, el, id, ui) || careClick(a, el, id)) return;
+  if (homeClick(a, el, id, ui) || careClick(a, el, id) || museClick(a, el)) return;
 
   switch (a) {
     case 'view-as': pickPersonSheet(); break;
@@ -1562,6 +1564,7 @@ async function start() {
   window.addEventListener('hashchange', () => { if (running) route(); });
   setupComposer();
   initHome({ render });
+  initMuse({ render: () => { if (running && !isTyping()) render(); } });
   initCare({ render: () => { if (running && !isTyping()) render(); } });
   document.addEventListener('keydown', onKey);
   if (new URLSearchParams(location.search).has('embed')) document.body.classList.add('embed');

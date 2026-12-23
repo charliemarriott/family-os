@@ -57,3 +57,17 @@ memories. "Switch off" stops it working straight away.
 Settings, **Link a calendar**, paste the calendar's link. The screen says where
 to find it in Google, Apple and Outlook. Some work and school accounts don't
 allow links.
+
+## Connecting Muse (Meta's assistant)
+
+Settings, **Muse**, Connect Muse, and follow the steps. Each person connects
+their own. It uses Muse's official custom connectors, so there's nothing to
+install and no cost on our side.
+
+- Muse acts as that person, with the same limits as their phone. It never gets
+  private memories, or messages between other people.
+- What Muse reads goes to Meta. Meta doesn't review custom connectors.
+- **Disconnect** in Settings stops the key at once.
+
+For developers: it's an MCP server (Streamable HTTP, bearer key) at `/api/mcp`,
+in `server/mcp.js`.
