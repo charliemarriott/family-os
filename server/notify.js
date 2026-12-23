@@ -6,6 +6,7 @@ import { query, transaction, getSecret } from './db.js';
 import { planFamily, nextWake } from './plan.js';
 import { makeVapidKeys, sendPush } from './webpush.js';
 import { setRev } from './version.js';
+import { refreshFeeds, STALE } from './feeds.js';
 
 const TOPIC = 'family-wake'; // also in vercel.json
 const MIN = 60e3;
@@ -49,6 +50,16 @@ export async function pushTo(userId, payload) {
 }
 
 export async function tick(familyId, now = Date.now()) {
+  const [{ n: feeds }] = await query('select count(*)::int as n from feeds where family_id = $1', [familyId]);
+  if (feeds) await setRev(familyId, await refreshFeeds(familyId, now));
+  const next = await alerts(familyId, now);
+  // Look at linked calendars a few times a day even if nobody opens the app.
+  const wake = Math.min(next ?? Infinity, feeds ? Math.floor(now / (2 * STALE) + 1) * 2 * STALE : Infinity, now + LONGEST);
+  if (next || feeds) await wakeAt(familyId, wake, now);
+  return next;
+}
+
+async function alerts(familyId, now) {
   const members = (await query(
     `select p.user_id, p.person_id, p.prefs from profiles p
      where p.family_id = $1 and p.person_id is not null and exists (select 1 from push_subscriptions s where s.user_id = p.user_id)`, [familyId],
@@ -94,9 +105,7 @@ export async function tick(familyId, now = Date.now()) {
   }));
   await query("delete from push_log where user_id = any($1) and sent_at < now() - interval '30 days'", [[...has]]);
 
-  const next = nextWake(family, members, now);
-  if (next) await wakeAt(familyId, Math.min(next, now + LONGEST), now);
-  return next;
+  return nextWake(family, members, now);
 }
 
 async function wakeAt(familyId, at, now) {

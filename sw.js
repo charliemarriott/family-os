@@ -1,10 +1,10 @@
 // Family OS service worker: keeps a copy of the app on the phone so it opens
 // with no signal, and shows notifications. Bump VERSION when files change.
-const VERSION = 'familyos-v5';
+const VERSION = 'familyos-v6';
 const FILES = [
   './app.html', './css/app.css',
-  './js/app.js', './js/brain.js', './js/parser.js', './js/store.js', './js/ui.js', './js/auth.js', './js/ai.js', './js/home.js',
-  './js/shared/recur.js', './js/shared/ics.js',
+  './js/app.js', './js/brain.js', './js/parser.js', './js/store.js', './js/ui.js', './js/auth.js', './js/ai.js', './js/home.js', './js/care.js',
+  './js/shared/recur.js', './js/shared/ics.js', './js/shared/clash.js',
   './js/backend/index.js', './js/backend/local.js', './js/backend/online.js', './js/backend/sync.js',
   './manifest.webmanifest', './icons/favicon.svg', './icons/icon-192.png', './icons/apple-touch-icon.png',
 ];

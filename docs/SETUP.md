@@ -27,7 +27,8 @@ The tables are made the first time someone opens the site.
 1. Open the invite link in Safari (iPhone) or Chrome (Android) and sign up.
 2. iPhone: Share button, **Add to Home Screen**, then open it from there.
    You'll need to sign in once more, because iPhones keep the two apart.
-3. Settings, **Notifications**, turn on.
+3. Follow **Get set up** on Today: notifications, a recovery code, your good
+   times and any calendars you already use.
 
 ## 4. Real AI (optional)
 
@@ -50,3 +51,9 @@ the free model it picks. Free models may keep or learn from it.
 Settings, **Share with other calendars**, Make a link. Anyone with the link can
 see the calendar, so treat it like a key. It never includes messages or
 memories. "Switch off" stops it working straight away.
+
+## Bringing other calendars in
+
+Settings, **Link a calendar**, paste the calendar's link. The screen says where
+to find it in Google, Apple and Outlook. Some work and school accounts don't
+allow links.

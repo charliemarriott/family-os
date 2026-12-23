@@ -11,6 +11,8 @@ import { aiAsk, aiSetKey, aiStatus } from './ai.js';
 import { tick, pushTo, vapidKeys, familyCalendar } from './notify.js';
 import { allowedEndpoint } from './webpush.js';
 import { getRev, setRev, watchPass, readPass } from './version.js';
+import { listFeeds, addFeed, removeFeed } from './feeds.js';
+import { recover, newRecoveryCode, hasRecoveryCode } from './recovery.js';
 import { buildIcs } from '../js/shared/ics.js';
 
 const TZ = 'Europe/London';
@@ -144,6 +146,18 @@ const PRIVATE = {
   },
   'POST chat/clear': async ({ me }) => { await query('delete from chat where user_id = $1', [me.userId]); return json({ ok: true }); },
   'GET ai': async () => json({ on: await aiStatus() }),
+  'GET feeds': async ({ me }) => json({ feeds: await listFeeds(me) }),
+  'POST feeds/add': async ({ me, req }) => {
+    const { rev, count } = await addFeed(me, await readBody(req));
+    await setRev(me.familyId, rev);
+    later(tick(me.familyId));
+    return json({ count });
+  },
+  'POST feeds/remove': async ({ me, req }) => { await setRev(me.familyId, await removeFeed(me, (await readBody(req)).id)); return json({ ok: true }); },
+  'GET trash': async ({ me }) => json({ trash: await family.listTrash(me) }),
+  'POST trash/restore': async ({ me, req }) => { await setRev(me.familyId, await family.restore(me, await readBody(req))); return json({ ok: true }); },
+  'GET recovery': async ({ me }) => json({ on: await hasRecoveryCode(me.userId) }),
+  'POST recovery/new': async ({ me }) => json({ code: await newRecoveryCode(me.userId) }),
   'POST ai/key': async ({ me, req }) => json({ on: await aiSetKey(me, (await readBody(req)).key) }),
   'POST ai/ask': async ({ me, req }) => json(await aiAsk(me, await readBody(req))),
   'GET push': async () => json({ key: (await vapidKeys()).publicKey }),
@@ -192,6 +206,8 @@ async function route(req) {
     return auth.handler(new Request(target, { method: req.method, headers: req.headers, body }));
   }
   if (req.method === 'POST' && path === 'signup') return signUp({ req, auth });
+
+  if (req.method === 'POST' && path === 'recover') { await recover(auth, await readBody(req)); return json({ ok: true }); }
 
   const handler = PRIVATE[`${req.method} ${path}`];
   if (!handler) return json({ error: 'Not found.' }, 404);

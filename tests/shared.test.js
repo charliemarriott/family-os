@@ -6,6 +6,8 @@ import { occurrences, occurrencesIn, wall, fromWall, dayKey, dayStart } from '..
 import { buildIcs, readRule } from '../js/shared/ics.js';
 import { diff, merge, byId } from '../js/backend/sync.js';
 import { planFamily, nextWake, isGoodTime } from '../server/plan.js';
+import { clashes, clashText } from '../js/shared/clash.js';
+import { readCalendar, isPublic, cleanUrl } from '../server/feeds.js';
 import { encrypt, allowedEndpoint, makeVapidKeys, vapidHeader } from '../server/webpush.js';
 
 const TZ = 'Europe/London';
@@ -88,7 +90,7 @@ test('events are announced an hour before, to parents too', () => {
 
 test('the next wake-up is exactly when something is due', () => {
   const now = at(2026, 5, 6, 9);
-  const none = members.map((m) => ({ ...m, prefs: { pushRundown: false } }));
+  const none = members.map((m) => ({ ...m, prefs: { pushRundown: false, pushWeek: false } }));
   assert.equal(nextWake({ people, events: [], relays: [] }, none, now), null);
   assert.equal(nextWake({ people, events: [], relays: [] }, members, now), at(2026, 5, 7, 7));
   assert.equal(nextWake({ people, events: [ev(at(2026, 5, 6, 12), 1)], relays: [] }, members, now), at(2026, 5, 6, 11));
@@ -112,6 +114,50 @@ test('good times avoid events', () => {
   assert.equal(isGoodTime(people[1], [], t, TZ), true);
   assert.equal(isGoodTime(people[1], [ev(t, 1)], t, TZ), false);
   assert.equal(occurrencesIn([], 0, 1, TZ).length, 0);
+});
+
+test('clashes: two places at once, or no parent free', () => {
+  const t = at(2026, 5, 6, 16);
+  const list = [
+    { ...ev(t, 1), id: 'a', title: 'Dentist' }, { ...ev(t + HOUR / 2, 1), id: 'b', title: 'Football' },
+    { ...ev(t + 5 * HOUR, 1), id: 'c', title: 'Party' }, { ...ev(t + 5 * HOUR, 2), id: 'd', title: 'Meeting', people: ['jo'] },
+    { ...ev(t + 8 * HOUR, 1), id: 'e' }, { ...ev(t + 9 * HOUR, 1), id: 'f', title: 'Straight after' },
+  ];
+  const found = clashes(people, list, t - HOUR, t + DAY, TZ);
+  const name = (id) => people.find((p) => p.id === id).name;
+  assert.deepEqual(found.map((c) => clashText(c, name)), ['Sam has Dentist and Football at the same time', 'Sam has Party, but no parent is free then']);
+});
+
+test('parents get the week ahead on Sunday at six', () => {
+  const sunday = at(2026, 5, 10, 18);
+  const e = { ...ev(at(2026, 5, 12, 16), 1), id: 'a' }; const b = { ...ev(at(2026, 5, 12, 16), 1), id: 'b', title: 'Football' };
+  const { pushes } = planFamily({ people, events: [e, b], relays: [], items: [{ kind: 'meal', date: '2026-05-11' }] }, members, sunday);
+  assert.deepEqual(pushes.map((p) => [p.userId, p.key, p.body]), [['u-jo', 'week-2026-05-10', '2 things on. Tuesday: Sam has Swimming and Football at the same time. 6 dinners to plan.']]);
+  assert.equal(nextWake({ people, events: [], relays: [] }, [{ ...members[0], prefs: { pushRundown: false } }], at(2026, 5, 6, 9)), sunday);
+});
+
+const vcal = (...events) => ['BEGIN:VCALENDAR', 'VERSION:2.0', ...events.flatMap((e) => ['BEGIN:VEVENT', ...e, 'END:VEVENT']), 'END:VCALENDAR'].join('\r\n');
+test('reading a linked calendar', () => {
+  const read = (...e) => readCalendar(vcal(...e), at(2026, 3, 1), at(2026, 5, 1)).map((x) => [x.title, dayKey(x.start, TZ), wall(x.start, TZ).h, x.allDay]);
+  assert.deepEqual(read(['UID:1', 'SUMMARY:Work', 'DTSTART;TZID=America/New_York:20260310T090000', 'DTEND;TZID=America/New_York:20260310T100000']), [['Work', '2026-03-10', 13, false]]);
+  assert.deepEqual(read(['UID:1', 'SUMMARY:Half term', 'DTSTART;VALUE=DATE:20260406', 'DTEND;VALUE=DATE:20260411']), [['Half term', '2026-04-06', 0, true]]);
+  // First Monday of the month, with one moved and one cancelled, across a clock change.
+  assert.deepEqual(read(
+    ['UID:2', 'SUMMARY:Club', 'DTSTART;TZID=Europe/London:20260105T170000', 'DTEND;TZID=Europe/London:20260105T180000', 'RRULE:FREQ=WEEKLY;BYDAY=MO,TH;UNTIL=20260402T230000Z', 'EXDATE;TZID=Europe/London:20260309T170000'],
+    ['UID:2', 'SUMMARY:Club (moved)', 'RECURRENCE-ID;TZID=Europe/London:20260330T170000', 'DTSTART;TZID=Europe/London:20260331T190000', 'DTEND;TZID=Europe/London:20260331T200000'],
+  ), [['Club', '2026-03-02', 17, false], ['Club', '2026-03-05', 17, false], ['Club', '2026-03-12', 17, false], ['Club', '2026-03-16', 17, false], ['Club', '2026-03-19', 17, false], ['Club', '2026-03-23', 17, false], ['Club', '2026-03-26', 17, false], ['Club (moved)', '2026-03-31', 19, false], ['Club', '2026-04-02', 17, false]]);
+  assert.deepEqual(read(['UID:3', 'STATUS:CANCELLED', 'SUMMARY:Off', 'DTSTART:20260310T090000Z']), []);
+  // Our own export reads back the same.
+  const own = readCalendar(buildIcs({ name: 'x', who: () => '', tz: TZ, events: [ev(at(2026, 3, 24, 16, 30), 1, { repeat: 'week', skips: ['2026-03-31'] })] }), at(2026, 3, 1), at(2026, 4, 15));
+  assert.deepEqual(own.map((x) => [dayKey(x.start, TZ), wall(x.start, TZ).h]), [['2026-03-24', 16], ['2026-04-07', 16], ['2026-04-14', 16]]);
+  assert.throws(() => readCalendar('<html>Sign in</html>', 0, 1), /isn’t a calendar/);
+});
+
+test('linked calendars can only be on the public internet', () => {
+  for (const ip of ['127.0.0.1', '10.1.2.3', '169.254.169.254', '192.168.1.1', '172.20.0.1', '::1', 'fd00::1', '::ffff:127.0.0.1', '100.100.0.1', '0.0.0.0']) assert.equal(isPublic(ip), false, ip);
+  for (const ip of ['142.250.180.14', '2a00:1450:4009:80b::200e']) assert.equal(isPublic(ip), true, ip);
+  assert.equal(cleanUrl(' webcal://p01.icloud.com/x '), 'https://p01.icloud.com/x');
+  for (const bad of ['', 'file:///etc/passwd', 'https://127.0.0.1/x', 'https://[::1]/x', 'https://localhost/x', 'https://a.com:8080/x', 'https://2130706433/']) assert.throws(() => cleanUrl(bad), undefined, bad);
 });
 
 test('a phone can read an encrypted notification', async () => {

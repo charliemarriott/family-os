@@ -13,6 +13,7 @@
     "@vercel/functions": "^4.0.7",
     "@vercel/queue": "^0.12.1",
     "better-auth": "^1.7.31",
+    "ical.js": "^2.2.1",
     "pg": "^8.23.1"
   }
 }

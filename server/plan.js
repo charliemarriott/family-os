@@ -5,11 +5,13 @@
 // and every alert has a key so it is only ever sent once.
 
 import { wall, fromWall, dayStart, dayKey, occurrencesIn } from '../js/shared/recur.js';
+import { clashes, clashText } from '../js/shared/clash.js';
 
 const MIN = 60e3;
 const HOUR = 60 * MIN;
 // Remind again after three hours, then only once a day so it never becomes nagging.
 const chaseGap = (chases) => (chases < 3 ? 3 * HOUR : 20 * HOUR);
+const WEEK_HOUR = 18;
 const LATE = 6 * HOUR; // don't announce things that went stale while the server was away
 
 const clock = (ms, tz) => {
@@ -103,6 +105,23 @@ export function planFamily({ people, events, relays, items = [] }, members, now,
     if (waiting) parts.push(`${waiting} message${waiting > 1 ? 's' : ''} waiting.`);
     push(person.id, 'pushRundown', `rundown-${today}`, `Good morning, ${person.name}`, parts.join(' '), 'today');
   }
+
+  // Sunday at 6pm, parents get the week ahead: how busy it is and what needs sorting.
+  const w = wall(now, tz);
+  if (w.wd === 0 && w.h === WEEK_HOUR) {
+    const to = dayStart(now, tz, 8);
+    const week = occurrencesIn(events, d1, to, tz).filter((e) => e.start >= d1);
+    const bad = clashes(people, events, d1, to, tz);
+    const perDay = {};
+    for (const e of week) perDay[dayKey(e.start, tz)] = (perDay[dayKey(e.start, tz)] || 0) + 1;
+    const busiest = Object.entries(perDay).sort((a, b) => b[1] - a[1])[0];
+    const weekday = (ms) => new Date(ms).toLocaleDateString('en-GB', { weekday: 'long', timeZone: tz });
+    const parts = [week.length ? `${week.length} thing${week.length > 1 ? 's' : ''} on${busiest[1] > 2 ? `, busiest ${weekday(week.find((e) => dayKey(e.start, tz) === busiest[0]).start)}` : ''}.` : 'Nothing in the calendar yet.'];
+    if (bad.length) parts.push(`${weekday(bad[0].start)}: ${clashText(bad[0], (id) => names[id] || 'Someone')}.${bad.length > 1 ? ` ${bad.length - 1} more to look at.` : ''}`);
+    const days = new Set(items.filter((x) => x.kind === 'meal' && x.date > today && x.date <= dayKey(to - HOUR, tz)).map((x) => x.date)).size;
+    if (days < 7) parts.push(days ? `${7 - days} dinners to plan.` : 'No dinners planned.');
+    for (const p of people.filter((x) => x.role === 'parent')) push(p.id, 'pushWeek', `week-${today}`, 'The week ahead', parts.join(' '), 'calendar');
+  }
   return { updates, pushes };
 }
 
@@ -129,6 +148,8 @@ export function nextWake({ people, events, relays }, members, now, tz = 'Europe/
     const w = wall(now, tz);
     moments.push(fromWall(w.y, w.mo, w.d, hour, 0, tz), fromWall(w.y, w.mo, w.d + 1, hour, 0, tz));
   }
+  const parent = members.some((m) => byId[m.personId]?.role === 'parent' && m.prefs?.pushWeek !== false);
+  if (parent) { const w = wall(now, tz); for (const plus of [(7 - w.wd) % 7, 7]) moments.push(fromWall(w.y, w.mo, w.d + plus, WEEK_HOUR, 0, tz)); }
   const next = Math.min(...moments.filter((t) => t > now));
   return Number.isFinite(next) ? next : null;
 }

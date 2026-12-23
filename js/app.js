@@ -16,6 +16,8 @@ import {
   parseHome, applyHome, homeClick, homeSubmit, weatherPlace,
 } from './home.js';
 
+import { initCare, guideCard, linkedCalendarsCard, safetyRows, clashNudges, clashWith, careClick, careSubmit, isLinked, linkedName } from './care.js';
+
 const DAY = 864e5;
 
 const TABS = [
@@ -160,7 +162,7 @@ function renderToday() {
   const id = store.state.meId;
   const rd = fullRundown(id, t);
   const aiText = ui.aiRundown?.key === rundownKey() ? ui.aiRundown.text : '';
-  const nudges = [...nudgesFor(id, t), ...homeNudges(id, t)].sort((a, b) => (a.tone === 'now' ? 0 : 1) - (b.tone === 'now' ? 0 : 1));
+  const nudges = [...clashNudges(id, t), ...nudgesFor(id, t), ...homeNudges(id, t)].sort((a, b) => (a.tone === 'now' ? 0 : 1) - (b.tone === 'now' ? 0 : 1));
   const forMe = waitingForMe().filter((r) => r.kind !== 'remind');
   const todays = eventsFor(id, startOfDay(t), startOfDay(t) + DAY);
 
@@ -177,6 +179,7 @@ function renderToday() {
         </div>
       </article>
 
+      ${guideCard(ui)}
       ${forMe.length ? `
       <div class="section"><h2>For you</h2><a class="link" href="#messages">All messages</a></div>
       <div class="msgs">${forMe.map(msgToMeHTML).join('')}</div>` : ''}
@@ -488,6 +491,7 @@ function renderSettings() {
       <div class="list-item profile">${avatar(p.id, 'lg')}<span class="tx"><b>${esc(u.name || p.name)}</b><span>${esc(u.email || '')}</span><span>Signed in with ${esc(provider)}</span></span></div>
       <button class="list-item" data-action="edit-account">${I.user}<span class="tx"><b>Your name</b><span>${esc(u.name || 'Not set')}</span></span><span class="chev">${I.right}</span></button>
       ${u.provider === 'email' || !isDemo() ? `<button class="list-item" data-action="change-password">${I.lock}<span class="tx"><b>${u.provider === 'email' ? 'Change password' : 'Add a password'}</b><span>At least 8 characters</span></span><span class="chev">${I.right}</span></button>` : ''}
+      ${safetyRows().recovery || ''}
       <button class="list-item" data-action="sign-out">${I.out}<span class="tx"><b>Sign out</b><span>Your data stays saved</span></span></button>
     </div>
 
@@ -544,9 +548,10 @@ function renderSettings() {
         ${isStandalone() ? `<span style="color:var(--accent)">${I.check}</span>` : `<span class="chev">${I.share}</span>`}
       </div>
       ${notifyRow()}
-      ${!backend.isDemo && ui.push === 'on' ? toggle('pushRundown', 'Morning rundown', `Your day at ${prefs.rundownHour}am`) + toggle('pushMessages', 'Messages and reminders', 'When it’s a good moment for you') + toggle('pushEvents', 'An hour before events', 'Parents hear about the kids’ ones too') : ''}
+      ${!backend.isDemo && ui.push === 'on' ? toggle('pushRundown', 'Morning rundown', `Your day at ${prefs.rundownHour}am`) + toggle('pushMessages', 'Messages and reminders', 'When it’s a good moment for you') + toggle('pushEvents', 'An hour before events', 'Parents hear about the kids’ ones too') + (p.role === 'parent' ? toggle('pushWeek', 'The week ahead', 'Sundays at 6pm, with any clashes') : '') : ''}
     </div>
 
+    ${linkedCalendarsCard()}
     ${backend.isDemo ? '' : calendarLinkCard()}
 
     <div class="section"><h2>Connection</h2></div>
@@ -583,6 +588,7 @@ function renderSettings() {
 
     <div class="section"><h2>Your data</h2></div>
     <div class="card list">
+      ${safetyRows().trash || ''}
       <button class="list-item" data-action="export">${I.share}<span class="tx"><b>Download a copy</b><span>Everything you can see, as a file</span></span></button>
       ${backend.isDemo ? `<button class="list-item" data-action="reset">${I.today}<span class="tx"><b>Reset demo data</b><span>Back to the made-up week</span></span></button>` : ''}
       <button class="list-item" data-action="leave-family">${I.out}<span class="tx"><b>Leave ${esc(s.family.name)}</b><span>You can rejoin with the invite code</span></span></button>
@@ -709,13 +715,13 @@ function eventSheet(id, at) {
     ${e.location ? `<p>${esc(e.location)}</p>` : ''}
     ${e.notes ? `<p style="white-space:pre-line">${esc(e.notes)}</p>` : ''}
     ${e.createdBy ? `<p class="hint">Added by ${esc(nameOf(e.createdBy))} ${src}</p>` : ''}
-    <div class="row end">
+    ${isLinked(e) ? `<p class="hint">From ${esc(linkedName(e))}. Change it there and it updates here within a few hours.</p><div class="row end"><button class="btn primary" data-action="close">Done</button></div>` : `<div class="row end">
       ${e.repeat && e.occ
         ? `<button class="btn danger" data-action="skip-event" data-id="${e.id}" data-key="${e.occ}">Delete just this one</button>
            <button class="btn danger" data-action="delete-event" data-id="${e.id}">Delete all</button>`
         : `<button class="btn danger" data-action="delete-event" data-id="${e.id}">Delete</button>`}
       <button class="btn primary" data-action="edit-event" data-id="${e.id}" data-at="${e.start}">Change</button>
-    </div>`);
+    </div>`}`);
 }
 
 function editEventSheet(id, at) {
@@ -910,7 +916,7 @@ function handleInput(text, source = 'text') {
     const ev = { id: uid(), title: r.title, people: r.people, start: r.start, end: r.end, allDay: r.allDay, source, createdBy: store.state.meId, repeat: r.repeat || null, repeatUntil: r.repeatUntil || null, skips: [] };
     store.state.events.push(ev, ...(r.more || []).map((x) => ({ ...ev, id: uid(), ...x })));
     store.save();
-    toast(`Added to the calendar: ${r.title}`, `${whoLabel(ev)} · ${eventWhen(ev, t)}${ev.repeat ? ` · ${REPEATS[ev.repeat].toLowerCase()}` : ''}`, { undo: true });
+    toast(`Added to the calendar: ${r.title}`, clashWith(ev) || `${whoLabel(ev)} · ${eventWhen(ev, t)}${ev.repeat ? ` · ${REPEATS[ev.repeat].toLowerCase()}` : ''}`, { undo: true });
     render();
     return true;
   }
@@ -1064,7 +1070,7 @@ function onClick(ev) {
   const relay = id ? store.state.relays.find((r) => r.id === id) : null;
   // Buttons inside a tappable card shouldn't also follow the card's link.
   if (el.tagName === 'BUTTON' && el.closest('a[href]')) ev.preventDefault();
-  if (homeClick(a, el, id, ui)) return;
+  if (homeClick(a, el, id, ui) || careClick(a, el, id)) return;
 
   switch (a) {
     case 'view-as': pickPersonSheet(); break;
@@ -1166,6 +1172,7 @@ function onClick(ev) {
         .catch((e) => toast('Couldn’t reset it', e.message));
       break;
     case 'add-person': personSheet(null); break;
+    case 'guide-times': personSheet(store.state.myPersonId); break;
     case 'edit-person': personSheet(id); break;
     case 'swatch':
       el.parentElement.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', 'false'));
@@ -1344,7 +1351,7 @@ function onSubmit(ev) {
   if (!form) return;
   ev.preventDefault();
   const kind = form.dataset.form;
-  if (homeSubmit(form, kind)) return;
+  if (homeSubmit(form, kind) || careSubmit(form, kind)) return;
 
   if (kind === 'reply') {
     const val = form.reply.value.trim();
@@ -1555,6 +1562,7 @@ async function start() {
   window.addEventListener('hashchange', () => { if (running) route(); });
   setupComposer();
   initHome({ render });
+  initCare({ render: () => { if (running && !isTyping()) render(); } });
   document.addEventListener('keydown', onKey);
   if (new URLSearchParams(location.search).has('embed')) document.body.classList.add('embed');
 

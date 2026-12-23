@@ -78,6 +78,19 @@ personal agents and photo storage.
 - **Private means private.** Messages only reach the two people involved, and
   "just for me" memories only reach you. The server enforces it, not the app.
 
+## What's new in version five
+
+- **Linked calendars.** Paste a Google, Apple, Outlook, school or club calendar
+  link once and its events appear by themselves, checked every few hours. The
+  link stays on the server. "Only show Busy" hides the details.
+- **Clash warnings**: someone in two places at once, or a child's event when no
+  parent is free.
+- **The week ahead**, sent to parents on Sunday at 6pm with clashes and dinners
+  still to plan.
+- **Recently deleted**: bring back anything from the last 30 days.
+- **Recovery codes** for forgotten passwords.
+- **A "Get set up" list** on Today, different for each phone.
+
 ## Demo mode and online mode
 
 With no database, Family OS runs in **demo mode**: accounts and data live in
@@ -95,9 +108,11 @@ made automatically. See [docs/SETUP.md](docs/SETUP.md).
 - **Free AI has a daily limit** and free models may keep or learn from what
   they're sent. Without an AI key the assistant uses simple rules.
 - **No email service**, so there are no "forgot password" emails. Whoever set
-  up the family can give someone a temporary password from Family.
+  up the family can give someone a temporary password from Family, and anyone
+  can save a recovery code in Settings. The person who runs the family should.
+- **Linked calendars aren't instant.** They're checked every few hours.
 - **Backups are short**: Neon's free plan can only go back a few hours.
-  Settings, Download a copy keeps your own.
+  Recently deleted covers slips; Settings, Download a copy keeps your own.
 - No real family data belongs in this repository, which is public. It lives
   only in the database.
 
@@ -122,6 +137,7 @@ made automatically. See [docs/SETUP.md](docs/SETUP.md).
 | `vercel.json` | Vercel hosting settings |
 | `js/app.js` | The screens and buttons |
 | `js/auth.js` | Sign in, sign up, joining a family |
+| `js/care.js` | Get set up, linked calendars, recently deleted, recovery code |
 | `js/ai.js` | The assistant |
 | `js/parser.js` | Understands what people type |
 | `js/brain.js` | Good moments, chasing, nudges and rundowns |

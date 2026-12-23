@@ -169,6 +169,76 @@ test('forgotten and changed passwords', options, async () => {
   assert.equal((await sam.load()).personId, 'sam');
 });
 
+test('deleted things can be brought back, by the right people', options, async () => {
+  await jo.sync({ events: [{ op: 'remove', id: 'ok' }], memories: [{ op: 'remove', id: 'm1' }], items: [{ op: 'remove', id: 'i1' }] });
+  assert.deepEqual((await sam.call('trash')).trash.map((t) => [t.id, t.title, t.by]), [['ok', 'Fine', 'jo'], ['kim', 'kim', 'jo']]); // not Jo's private memory, not shopping
+  assert.equal((await sam.call('trash/restore', { kind: 'memories', id: 'm1' })).status, 404);
+  assert.equal((await sam.call('trash/restore', { kind: 'families', id: 'x' })).status, 400);
+  assert.equal((await sam.call('trash/restore', { kind: 'events', id: 'ok' })).status, 200);
+  assert.equal((await jo.call('trash/restore', { kind: 'memories', id: 'm1' })).status, 200);
+  const d = await jo.load();
+  assert.equal(d.tables.events.find((e) => e.id === 'ok').start_at, '2030-01-01T10:00:00.000Z');
+  assert.equal(d.tables.memories.find((m) => m.id === 'm1').private, true);
+  assert.deepEqual((await sam.load()).tables.memories.map((m) => m.id), ['m2']);
+  assert.equal((await sam.call('trash/restore', { kind: 'events', id: 'ok' })).status, 404);
+});
+
+test('a recovery code works once, and only for its owner', options, async () => {
+  assert.equal((await jo.call('recovery')).on, false);
+  const { code: rec } = await jo.call('recovery/new', {});
+  assert.equal((await jo.call('recovery')).on, true);
+  const go = (email, c, password = 'password9') => stranger.call('recover', { email, code: c, password });
+  assert.equal((await go('sam@example.com', rec)).status, 403);
+  assert.equal((await go('jo@example.com', `${rec.slice(0, -1)}${rec.endsWith('A') ? 'B' : 'A'}`)).status, 403);
+  assert.equal((await go('jo@example.com', rec, 'short')).status, 400);
+  assert.equal((await go('JO@example.com ', rec.toLowerCase().replaceAll('-', ' '))).status, 200);
+  assert.equal((await go('jo@example.com', rec)).status, 403);
+  assert.equal((await jo.call('load')).status, 401); // signed out everywhere
+  assert.equal((await jo.call('auth/sign-in/email', { email: 'jo@example.com', password: 'password9' })).status, 200);
+  assert.equal((await jo.load()).personId, 'jo');
+});
+
+test('linked calendars fill themselves in', options, async () => {
+  const { net, refreshFeeds, STALE } = await import('../server/feeds.js');
+  const real = net.get; const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10).replaceAll('-', '');
+  const cal = (...rows) => `BEGIN:VCALENDAR\r\n${rows.map(([uid, title, n]) => `BEGIN:VEVENT\r\nUID:${uid}\r\nSUMMARY:${title}\r\nLOCATION:Hall\r\nDTSTART:${day(n)}T100000Z\r\nDTEND:${day(n)}T110000Z\r\nEND:VEVENT\r\n`).join('')}END:VCALENDAR`;
+  const linked = async (p) => (await p.load()).tables.events.filter((e) => e.source?.startsWith('feed:')).map((e) => e.title).sort();
+  try {
+    net.get = async () => '<html>';
+    assert.equal((await jo.call('feeds/add', { url: 'https://example.com/a.ics', name: 'School', people: ['sam'] })).status, 400);
+    net.get = async () => cal(['1', 'Sports day', 3], ['2', 'Play', 5]);
+    assert.equal((await jo.call('feeds/add', { url: 'https://10.0.0.1/a.ics', name: 'School', people: ['sam'] })).status, 400);
+    assert.equal((await jo.call('feeds/add', { url: 'webcal://example.com/secret-abc.ics', name: 'School', people: ['sam'] })).count, 2);
+    assert.deepEqual(await linked(sam), ['Play', 'Sports day']);
+    const list = await sam.call('feeds');
+    assert.equal(list.feeds[0].name, 'School'); assert.equal(list.feeds[0].mine, false);
+    assert.doesNotMatch(JSON.stringify([list, await sam.load(), await jo.call('feeds')]), /secret-abc/);
+    // Phones can't change or fake them.
+    const e = (await sam.load()).tables.events.find((x) => x.title === 'Play');
+    await sam.sync({ events: [{ op: 'update', id: e.id, patch: { title: 'Hacked' } }, { op: 'remove', id: e.id }, add('fake', event({ source: e.source }))] });
+    assert.deepEqual(await linked(sam), ['Play', 'Sports day']);
+    // Later, one's renamed, one's gone and one's new.
+    const [{ id: fid }] = await db.query('select id from families');
+    net.get = async () => cal(['1', 'Sports day (moved)', 4], ['3', 'Trip', 6]);
+    assert.equal(await refreshFeeds(fid), null); // too soon
+    assert.ok(await refreshFeeds(fid, Date.now() + STALE + 1000));
+    assert.deepEqual(await linked(jo), ['Sports day (moved)', 'Trip']);
+    // If it breaks, what we had stays.
+    net.get = async () => { throw new Error('status 404'); };
+    await refreshFeeds(fid, Date.now() + 3 * STALE);
+    assert.deepEqual(await linked(jo), ['Sports day (moved)', 'Trip']);
+    assert.match((await jo.call('feeds')).feeds[0].problem, /stopped working/);
+    net.get = async () => cal(['9', 'Appraisal', 2]);
+    await sam.call('feeds/add', { url: 'https://example.com/work.ics', name: 'Work', people: ['sam'], busyOnly: true });
+    const busy = (await jo.load()).tables.events.find((x) => x.title === 'Busy');
+    assert.equal(busy.location, null);
+    const school = (await sam.call('feeds')).feeds.find((f) => f.name === 'School');
+    assert.equal((await sam.call('feeds/remove', { id: school.id })).status, 403);
+    assert.equal((await jo.call('feeds/remove', { id: school.id })).status, 200);
+    assert.deepEqual(await linked(jo), ['Busy']);
+  } finally { net.get = real; }
+});
+
 test('the calendar link', options, async () => {
   const { url } = await jo.call('calendar-link', { on: true });
   const res = await fetch(url); const ics = await res.text();
@@ -208,6 +278,7 @@ test('guessing passwords is slowed down', options, async () => {
 test('when the owner leaves someone takes over, and the last one out clears up', options, async () => {
   await jo.call('family/leave', {});
   assert.equal((await jo.load()).family, null);
+  assert.equal((await db.query('select 1 from trash where owner_user is not null')).length, 0);
   assert.equal((await jo.call('sync', { familyId: sam.familyId, changes: {} })).left, true);
   const d = await sam.load();
   assert.equal(d.family.createdBy, d.user.id);

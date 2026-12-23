@@ -705,3 +705,10 @@ body.embed .auth { padding-top: 50px; }
 .who-pick .chip:has(:checked) { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 .who-pick .chip:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .sheet h2 + form { margin-top: 14px; }
+
+.steps { padding-left: 22px; line-height: 1.5; }
+.steps li { margin-bottom: 10px; }
+.how { border-top: 1px solid var(--line); padding: 10px 0; font-size: 15px; }
+.how summary { cursor: pointer; font-weight: 600; }
+.how p { margin: 8px 0 0; color: var(--muted); line-height: 1.45; }
+.how + form { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 14px; }

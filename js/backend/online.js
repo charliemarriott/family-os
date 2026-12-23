@@ -406,6 +406,16 @@ export function createOnlineBackend({ google = false } = {}) {
     },
     testPush: () => call('push/test', {}),
 
+    // ---------- Linked calendars, deleted things, recovery codes ----------
+    feeds: async () => (await call('feeds')).feeds,
+    addFeed: (feed) => call('feeds/add', feed, { timeout: 40000 }),
+    removeFeed: (id) => call('feeds/remove', { id }),
+    trash: async () => (await call('trash')).trash,
+    restore: ({ kind, id }) => call('trash/restore', { kind, id }),
+    hasRecovery: async () => (await call('recovery')).on,
+    newRecovery: async () => (await call('recovery/new', {})).code,
+    async recover({ email, code, password }) { await call('recover', { email, code, password }); return this.signIn({ email, password }); },
+
     // ---------- Private calendar link ----------
     calendarLink: async () => (await call('calendar-link')).url,
     setCalendarLink: async (on) => (await call('calendar-link', { on })).url,

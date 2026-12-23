@@ -33,6 +33,7 @@ export const DEFAULT_PREFS = {
   pushRundown: true,
   pushMessages: true,
   pushEvents: true,
+  pushWeek: true,
 };
 
 // The demo family: Mum, Dad, and Charlie (oldest), Harry and Monty (youngest).

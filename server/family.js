@@ -138,6 +138,10 @@ export async function leaveFamily(me, { deleteAccount = false } = {}) {
       await lock(c, me.familyId);
       await c.query('update people set user_id = null where family_id = $1 and user_id = $2', [me.familyId, me.userId]);
       await c.query('delete from memories where family_id = $1 and private and owner_user = $2', [me.familyId, me.userId]);
+      await c.query('delete from trash where family_id = $1 and owner_user = $2', [me.familyId, me.userId]);
+      // Calendars they linked go with them.
+      await c.query(`delete from events where family_id = $1 and source in (select 'feed:' || id from feeds where family_id = $1 and added_by = $2)`, [me.familyId, me.userId]);
+      await c.query('delete from feeds where family_id = $1 and added_by = $2', [me.familyId, me.userId]);
       await c.query('update memories set owner_user = null where family_id = $1 and owner_user = $2', [me.familyId, me.userId]);
       await c.query('update profiles set family_id = null, person_id = null where user_id = $1', [me.userId]);
       // If the owner goes, a parent with an account takes over, or whoever's been here longest.
@@ -187,8 +191,10 @@ const SEE = {
   relays: 'family_id = $1 and $3 in (from_person, to_person)',
   memories: 'family_id = $1 and (not private or owner_user = $2)',
 };
+// Events from a linked calendar are changed where they came from, not here.
+const NOT_LINKED = `coalesce(source, '') not like 'feed:%'`;
 // Extra limits on what they may remove.
-const REMOVE = { people: 'and user_id is null', relays: 'and from_person = $3' };
+const REMOVE = { people: 'and user_id is null', relays: 'and from_person = $3', events: `and ${NOT_LINKED}` };
 const uses = (sql, n) => (sql.includes(`$${n}`) ? '' : ` and $${n}::text is not distinct from $${n}::text`);
 
 async function apply(c, me, table, change) {
@@ -196,6 +202,7 @@ async function apply(c, me, table, change) {
   if (!id(change.id)) throw new Refused('bad id');
   if (change.op === 'insert') {
     const cols = clean(table, change.row);
+    if (table === 'events' && cols.source?.startsWith('feed:')) throw new Refused('Linked calendars are added by the server.');
     if (change.id === 'all') throw new Refused('bad id');
     if (table === 'relays' && cols.from_person !== me.personId) throw new Refused('You can only send messages as yourself.', 403);
     if (table === 'memories') { cols.owner_user = me.userId; cols.owner_person = me.personId; }
@@ -206,13 +213,21 @@ async function apply(c, me, table, change) {
     if (!keys.length) return;
     const params = [...who, change.id, ...keys.map((k) => value(k, cols[k]))];
     let where = `${SEE[table]}${uses(SEE[table], 2)}${uses(SEE[table], 3)} and id = $4`;
+    if (table === 'events') where += ` and ${NOT_LINKED}`;
     // Don't reopen a message someone answered in the meantime.
     if (table === 'relays' && 'status' in cols) { params.push(String(change.was)); where += ` and status = $${params.length}`; }
     // Nothing matching means someone else got there first. The phone is about to be sent how things stand.
     await c.query(`update ${table} set ${keys.map((k, i) => `${k} = $${i + 5}`).join(', ')}${table === 'events' ? ', updated_at = now()' : ''} where ${where}`, params);
   } else if (change.op === 'remove') {
     const where = `${SEE[table]} ${REMOVE[table] || ''}`;
-    const { rowCount } = await c.query(`delete from ${table} where ${where}${uses(where, 2)}${uses(where, 3)} and id = $4`, [...who, change.id]);
+    const { rowCount, rows } = await c.query(`delete from ${table} as x where ${where}${uses(where, 2)}${uses(where, 3)} and id = $4 returning to_jsonb(x) as data`, [...who, change.id]);
+    if (rowCount && table !== 'relays' && rows[0].data.kind !== 'shop') {
+      const { data } = rows[0];
+      await c.query(`insert into trash (family_id, kind, id, data, owner_user, deleted_by) values ($1, $2, $3, $4, $5, $6)
+        on conflict (family_id, kind, id) do update set data = excluded.data, owner_user = excluded.owner_user, deleted_by = excluded.deleted_by, deleted_at = now()`,
+      [me.familyId, table, change.id, JSON.stringify(data), data.private ? me.userId : null, me.personId]);
+      await c.query("delete from trash where family_id = $1 and deleted_at < now() - interval '30 days'", [me.familyId]);
+    }
     if (table === 'people' && rowCount) {
       await c.query('delete from relays where family_id = $1 and $2 in (from_person, to_person)', [me.familyId, change.id]);
     }
@@ -257,6 +272,30 @@ export async function saveChanges(me, body) {
     if (changed) await bump(c, me.familyId);
   });
   return { refused, changed };
+}
+
+// ---------- Recently deleted ----------
+export async function listTrash(me) {
+  if (!me.familyId) throw new Refused('Join a family first.', 403);
+  const rows = await query(`select t.kind, t.id, t.data, t.deleted_at, x.name as by from trash t left join people x on x.family_id = t.family_id and x.id = t.deleted_by
+    where t.family_id = $1 and (t.owner_user is null or t.owner_user = $2) and t.deleted_at > now() - interval '30 days' order by t.deleted_at desc limit 100`, [me.familyId, me.userId]);
+  return rows.map(({ kind, id, data, deleted_at: at, by }) => ({
+    kind, id, by, at: +at, what: { events: 'event', memories: 'memory', people: 'person' }[kind] || data.kind,
+    title: data.title || data.text || data.name || data.data?.title || 'Untitled', start: data.start_at ? Date.parse(data.start_at) : null, allDay: !!data.all_day,
+  }));
+}
+
+export function restore(me, { kind, id: rowId }) {
+  if (!['events', 'items', 'memories', 'people'].includes(kind)) throw new Refused('Bad request.');
+  return transaction(async (c) => {
+    await lock(c, me.familyId);
+    const { rows: [t] } = await c.query('delete from trash where family_id = $1 and kind = $2 and id = $3 and (owner_user is null or owner_user = $4) returning data', [me.familyId, kind, String(rowId), me.userId]);
+    if (!t) throw new Refused('That’s already been brought back, or it’s been more than 30 days.', 404);
+    // Whoever saved a shared memory may have left since.
+    if (t.data.owner_user && !(await c.query('select 1 from profiles where user_id = $1 and family_id = $2', [t.data.owner_user, me.familyId])).rowCount) t.data.owner_user = null;
+    await c.query(`insert into ${kind} select * from jsonb_populate_record(null::${kind}, $1) on conflict do nothing`, [JSON.stringify(t.data)]);
+    return bump(c, me.familyId);
+  });
 }
 
 // Everything this person may see.

@@ -88,9 +88,8 @@ export function showSignIn(backend, { onSignedIn, mode = 'signin' }) {
       try { await backend.signInWithGoogle(); } catch (e) { errorBox(e.message); }
     }
     if (a === 'forgot') {
-      errorBox(online
-        ? 'Ask whoever set up the family. They open Family, tap your name, then “Reset their password”, and give you a temporary one.'
-        : 'In demo mode there’s no way to reset a password. Sign up again with another email.');
+      if (online) showRecover(backend, { onSignedIn });
+      else errorBox('In demo mode there’s no way to reset a password. Sign up again with another email.');
     }
   };
 
@@ -111,6 +110,32 @@ export function showSignIn(backend, { onSignedIn, mode = 'signin' }) {
       errorBox(e.message);
       busy(f, false);
     }
+  };
+}
+
+// ---------- Forgotten password ----------
+function showRecover(backend, { onSignedIn }) {
+  const email = $('#aEmail')?.value || '';
+  show(`
+    <h1>Forgotten your password?</h1>
+    <p class="sub"><b>Easiest:</b> ask whoever set up the family. In Family they tap your name, then “Reset their password”, and give you a new one.</p>
+    <p class="sub">Or use the recovery code you saved:</p>
+    <form id="recForm" class="auth-form" novalidate>
+      <div class="field"><label for="rEmail">Email</label><input id="rEmail" name="email" type="email" value="${esc(email)}" autocomplete="email" autocapitalize="off" required></div>
+      <div class="field"><label for="rCode">Recovery code</label><input id="rCode" name="code" placeholder="XXXXX-XXXXX-XXXXX-XXXXX" autocapitalize="characters" autocomplete="off" spellcheck="false" required></div>
+      <div class="field"><label for="rPw">New password</label><input id="rPw" name="password" type="password" autocomplete="new-password" minlength="8" required></div>
+      <p class="auth-error" id="authError" role="alert" hidden></p>
+      <button class="btn primary wide" type="submit">Change it and sign in</button>
+    </form>
+    <div class="auth-links"><button class="link" data-auth="back" type="button">Back to sign in</button></div>
+  `);
+  screen().onclick = (ev) => { if (ev.target.closest('[data-auth="back"]')) showSignIn(backend, { onSignedIn }); };
+  $('#recForm').onsubmit = async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    const data = { email: f.email.value.trim(), code: f.code.value, password: f.password.value };
+    busy(f, true); errorBox('');
+    try { await backend.recover(data); onSignedIn(); } catch (e) { errorBox(e.message); busy(f, false); }
   };
 }
 
