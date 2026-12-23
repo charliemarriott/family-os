@@ -8,6 +8,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import ICAL from 'ical.js';
 import { query, transaction } from './db.js';
 import { Refused } from './family.js';
+import { allowedOrigin } from './auth.js';
 import { fromWall } from '../js/shared/recur.js';
 import { same } from '../js/backend/sync.js';
 
@@ -16,13 +17,14 @@ const DAY = 864e5;
 export const STALE = 3 * 3600e3; // look again after three hours
 const MOST = 1000;               // events from one calendar
 const BIGGEST = 5e6;             // bytes
+const LONGEST = 8000;            // ms spent working out one calendar's repeats
 
 // ---------- Fetching, carefully ----------
 // Someone could paste the address of a private machine, so anything that isn't
 // on the public internet is refused, including after a redirect.
 const inside4 = new BlockList(); const inside6 = new BlockList(); // kept apart: Node treats every IPv4 address as part of ::ffff:0:0/96
-for (const [ip, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 3]]) inside4.addSubnet(ip, bits, 'ipv4');
-for (const [ip, bits] of [['::', 96], ['::ffff:0:0', 96], ['64:ff9b::', 96], ['2002::', 16], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]]) inside6.addSubnet(ip, bits, 'ipv6');
+for (const [ip, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.168.0.0', 16], ['192.0.2.0', 24], ['192.88.99.0', 24], ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 3]]) inside4.addSubnet(ip, bits, 'ipv4');
+for (const [ip, bits] of [['::', 96], ['::ffff:0:0', 96], ['64:ff9b::', 96], ['64:ff9b:1::', 48], ['100::', 64], ['2001::', 23], ['2001:db8::', 32], ['2002::', 16], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]]) inside6.addSubnet(ip, bits, 'ipv6');
 export const isPublic = (ip) => (isIP(ip) === 4 ? !inside4.check(ip, 'ipv4') : isIP(ip) === 6 && !inside6.check(ip, 'ipv6'));
 
 const safeLookup = (host, opts, done) => lookup(host, { ...opts, all: true }, (err, list) => {
@@ -36,7 +38,8 @@ export function cleanUrl(text) {
   try { u = new URL(String(text).trim().replace(/^webcals?:/i, 'https:')); } catch { throw new Refused('That doesn’t look like a calendar link.'); }
   if (u.protocol === 'http:') u.protocol = 'https:';
   if (u.protocol !== 'https:' || u.port || u.username || u.href.length > 2000 || isIP(u.hostname.replace(/^\[|\]$/g, '')) || !u.hostname.includes('.')) throw new Refused('That doesn’t look like a calendar link.');
-  if (u.hostname === process.env.VERCEL_PROJECT_PRODUCTION_URL) throw new Refused('That’s this family’s own calendar.');
+  // Copying our own calendar into itself would double it every time.
+  if (allowedOrigin(u.origin) || u.hostname === 'family-os-ten-orpin.vercel.app') throw new Refused('That’s this family’s own calendar.');
   return u.href;
 }
 
@@ -99,17 +102,23 @@ export function readCalendar(ics, from, to) {
     if (end <= from || start >= to) return;
     out.push({ key: `${e.uid}|${key}`, title: String(e.summary || 'Untitled').trim().slice(0, 200) || 'Untitled', start, end, allDay: startDate.isDate, location: String(e.location || '').slice(0, 200), notes: String(e.description || '').slice(0, 2000) });
   };
+  const started = Date.now();
   for (const e of events) {
     try {
       if (!e.isRecurring()) { add(e, e.startDate, e.endDate, ''); continue; }
       (moved.get(e.uid) || []).forEach((x) => e.relateException(x));
       const it = e.iterator();
       for (let n = 0, next = it.next(); next && n < 20000; n++, next = it.next()) {
+        // A broken or hostile file could keep the server busy for ever.
+        if (out.length > 20 * MOST || (n % 100 === 0 && Date.now() - started > LONGEST)) throw new Refused('That calendar has too many repeating events to read.');
         if (toMs(next, zoneOf(e)) >= to) break;
         const d = e.getOccurrenceDetails(next);
         add(d.item, d.startDate, d.endDate, d.recurrenceId.toString());
       }
-    } catch (err) { console.warn('skipped a calendar event', err.message); }
+    } catch (err) {
+      if (err instanceof Refused) throw err;
+      console.warn('skipped a calendar event', err.message);
+    }
   }
   // A changed date sent without the event it belongs to.
   for (const [uid, list] of moved) if (!have.has(uid)) list.forEach((e) => add(e, e.startDate, e.endDate, e.recurrenceId.toString()));

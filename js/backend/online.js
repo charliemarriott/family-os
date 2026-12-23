@@ -213,7 +213,10 @@ export function createOnlineBackend({ google = false } = {}) {
   const guard = async (fn) => {
     try { await fn(); setOnline(true); } catch (e) {
       if (e instanceof Offline) setOnline(false);
-      else if (e.signedOut) { writeCopy(); emit('SIGNED_OUT'); }
+      else if (e.signedOut) {
+        // Signed out from somewhere else, perhaps because this phone is lost. Only keep what was never sent.
+        if (dirty) writeCopy(); else { dropCopy(); state = null; }
+        emit('SIGNED_OUT'); }
       else { console.error('Sync problem', e); setOnline(false); }
     }
   };
@@ -253,7 +256,7 @@ export function createOnlineBackend({ google = false } = {}) {
         user = this.loaded.user;
         return user;
       } catch (e) {
-        if (e.signedOut) return null;
+        if (e.signedOut) { if (copy && !copy.dirty) dropCopy(); return null; }
         if (e instanceof Offline && copy) { user = copy.user; return user; }
         throw e;
       }
@@ -282,9 +285,11 @@ export function createOnlineBackend({ google = false } = {}) {
       try { await call('auth/change-password', { currentPassword: current, newPassword: password, revokeOtherSessions: true }); } catch (e) {
         throw e.code === 'INVALID_PASSWORD' ? new Error('That isn’t your current password.') : e;
       }
+      this.renewPush().catch(() => {}); // the server forgot every phone, including this one
     },
 
     resetMember: async (personId) => (await call('family/reset', { personId })).password,
+    removeAccount: async (personId) => { family.inviteCode = (await call('family/remove', { personId })).code; await backend.refresh(); },
     updateAccount: ({ name }) => call('auth/update-user', { name }),
 
     // Resolves to false if there are changes that couldn't be sent first.
@@ -390,6 +395,14 @@ export function createOnlineBackend({ google = false } = {}) {
       const reg = await navigator.serviceWorker.ready;
       return !!(await reg.pushManager?.getSubscription());
     },
+    // Tells the server about this phone again, in case it was forgotten when a password changed.
+    async renewPush() {
+      const reg = await navigator.serviceWorker?.ready;
+      const sub = await reg?.pushManager?.getSubscription();
+      if (!sub) return false;
+      if (Notification.permission === 'granted') await call('push/save', sub.toJSON()).catch((e) => console.warn('notifications', e.message));
+      return true;
+    },
     async enablePush() {
       const reg = await navigator.serviceWorker.ready;
       const { key } = await call('push');
@@ -413,7 +426,7 @@ export function createOnlineBackend({ google = false } = {}) {
     trash: async () => (await call('trash')).trash,
     restore: ({ kind, id }) => call('trash/restore', { kind, id }),
     hasRecovery: async () => (await call('recovery')).on,
-    newRecovery: async () => (await call('recovery/new', {})).code,
+    newRecovery: async (password) => (await call('recovery/new', { password })).code,
     async recover({ email, code, password }) { await call('recover', { email, code, password }); return this.signIn({ email, password }); },
 
     // ---------- The link for someone's own assistant ----------

@@ -246,3 +246,14 @@ test('renewals are mentioned in good time and roll on', () => {
   assert.equal(nextDate(mot, at(2026, 5, 20, 9), TZ), '2027-06-03');
   assert.equal(nextDate({ ...mot, date: '2023-08-31', months: 6 }, at(2026, 5, 20, 9), TZ), '2026-08-31');
 });
+
+test('a calendar file can’t be broken by what someone typed, or tie up the server', async () => {
+  const { buildIcs } = await import('../js/shared/ics.js');
+  const ics = buildIcs({ name: 'x', events: [{ id: 'a', title: 'Tea\rEND:VEVENT\r\nX', start: 0, end: 36e5, people: ['all'] }], who: () => '', tz: 'Europe/London' });
+  assert.match(ics, /SUMMARY:Tea\\nEND:VEVENT\\nX\r\n/);
+  const { readCalendar } = await import('../server/feeds.js');
+  const t = Date.now();
+  const busy = Array.from({ length: 400 }, (_, i) => `BEGIN:VEVENT\r\nUID:${i}\r\nDTSTART:20300101T000000Z\r\nRRULE:FREQ=SECONDLY\r\nEND:VEVENT\r\n`).join('');
+  assert.throws(() => readCalendar(`BEGIN:VCALENDAR\r\n${busy}END:VCALENDAR`, Date.UTC(2030, 0, 1), Date.UTC(2030, 6, 1)), /too many/);
+  assert.ok(Date.now() - t < 12000);
+});
