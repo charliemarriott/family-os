@@ -1,9 +1,9 @@
 // The showcase page: the live phone demo, the "try the brain" playground and
 // the good-moments timeline. Uses the app's own parser so it behaves the same.
 
-import { interpret, startOfDay } from './parser.js';
+import { startOfDay } from './parser.js';
+import { understand } from './understand.js';
 import { demoPeople } from './store.js';
-import { parseHome } from './home.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -66,14 +66,23 @@ const chip = (id) => `<span class="pg-who" style="--c:${colourOf(id)}">${esc(nam
 function explain(text) {
   const now = Date.now();
   if (!text.trim()) return { kind: 'Waiting', rows: [['', 'Type something above.']] };
-  const home = parseHome(text, now);
-  if (home?.type === 'shop') return { kind: 'Shopping list', rows: [['Adds', home.items.map((x) => `<span class="pg-tag">${esc(x)}</span>`).join(' ')], ['Where', 'The shared list, sorted into aisles']] };
-  if (home?.type === 'meal') return { kind: 'Meal plan', rows: [['Dinner', esc(home.title)], ['When', esc(fmtDay(home.date))]] };
-  if (home?.type === 'countdown') return { kind: 'Countdown', rows: [['To', esc(home.title)], ['Date', esc(fmtDay(home.date))], ['Days to go', String(Math.round((home.date - startOfDay(now)) / DAY))]] };
-  if (/\?\s*$/.test(text) || /^(what|when|who|where|is|are|does|do|how|any)\b/i.test(text.trim())) {
-    return { kind: 'Question', rows: [['Goes to', 'The assistant, which answers from the family’s calendar, lists and memory']] };
+  const parts = understand(text, { people, meId: 'charlie', now });
+  if (parts.length > 1) {
+    const each = parts.map((p) => explainOne(p.r, now));
+    return { kind: `${parts.length} things at once`, rows: each.map((e) => [e.kind, e.rows.slice(0, 3).map(([, v]) => v).join(' · ')]) };
   }
-  const r = interpret(text, { people, meId: 'charlie', now });
+  return parts.length ? explainOne(parts[0].r, now) : { kind: 'Waiting', rows: [['', 'Type something above.']] };
+}
+
+function explainOne(r, now) {
+  if (r.type === 'shop') return { kind: 'Shopping list', rows: [['Adds', r.items.map((x) => `<span class="pg-tag">${esc(x)}</span>`).join(' ')], ['Where', 'The shared list, sorted into aisles']] };
+  if (r.type === 'meal') return { kind: 'Meal plan', rows: [['Dinner', esc(r.title)], ['When', esc(fmtDay(r.date))]] };
+  if (r.type === 'countdown') return { kind: 'Countdown', rows: [['To', esc(r.title)], ['Date', esc(fmtDay(r.date))], ['Days to go', String(Math.round((r.date - startOfDay(now)) / DAY))]] };
+  if (r.type === 'shop-off') return { kind: 'Shopping list', rows: [['Ticks off', r.items.map((x) => `<span class="pg-tag">${esc(x)}</span>`).join(' ')]] };
+  if (r.type === 'question') return { kind: 'Question', rows: [['Goes to', 'The assistant, which answers from the family’s calendar, lists and memory']] };
+  if (r.type === 'memory') return { kind: 'Something to remember', rows: [['Goes to', 'The family’s memory']] };
+  if (r.type === 'change') return { kind: 'Calendar change', rows: [[r.op === 'move' ? 'Moves' : 'Takes out', esc(r.about)], ['First', 'Shows you which one, so you can check']] };
+  if (r.type === 'unsure') return { kind: 'Asks first', rows: [['Asks', esc(r.question)], ...(r.options.length ? [['Choices', r.options.map((o) => `<span class="pg-tag">${esc(o.label)}</span>`).join(' ')]] : [])] };
   if (r.type === 'event') {
     return { kind: 'Calendar event', rows: [['What', esc(r.title)], ['Who', r.people.map(chip).join(' ')], ['When', `${esc(fmtDay(r.start))}${r.allDay ? ', all day' : `, ${fmtTime(r.start)} to ${fmtTime(r.end)}`}`]] };
   }

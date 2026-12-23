@@ -10,6 +10,7 @@
 
 import { store, uid } from './store.js';
 import { startOfDay, addDays } from './parser.js';
+import { splitList } from './understand.js';
 import { now, fmtTime, nameOf, eventsFor, whoLabel } from './brain.js';
 import { buildIcs, readRule } from './shared/ics.js';
 import { AISLES, aisleFor } from './shared/aisles.js';
@@ -39,10 +40,6 @@ const snapshot = () => markUndo(store.snapshot());
 const save = () => { store.save(); rerender(); };
 
 // ---------- Shopping ----------
-function splitList(s) {
-  return s.split(/\s*(?:,|\band\b|&|\+)\s*/i).map((x) => x.trim().replace(/^(some|a|an|more)\s+/i, '').replace(/[.!]+$/, '')).filter(Boolean);
-}
-
 export function addShopping(list, by = store.state.meId) {
   const have = new Set(items('shop').filter((x) => !x.done).map((x) => x.text.toLowerCase()));
   const added = [];
@@ -60,20 +57,16 @@ export function addShopping(list, by = store.state.meId) {
   return added;
 }
 
-// ---------- Meals ----------
-const DAY_WORDS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
-const DAY_RE = '(today|tonight|tomorrow|sun(?:day)?|mon(?:day)?|tue(?:s|sday)?|wed(?:s|nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?)';
-
-function dayFromWord(word, ref = now()) {
-  const w = word.toLowerCase();
-  if (w === 'today' || w === 'tonight') return startOfDay(ref);
-  if (w === 'tomorrow') return addDays(startOfDay(ref), 1);
-  const idx = DAY_WORDS.findIndex((d) => d.startsWith(w.slice(0, 3)));
-  if (idx < 0) return null;
-  const diff = (idx - new Date(ref).getDay() + 7) % 7;
-  return addDays(startOfDay(ref), diff);
+// "Got the milk": ticks off whatever matches. Returns what it ticked.
+export function tickOffShopping(list) {
+  const plain = (x) => x.toLowerCase().replace(/(?:es|s)$/, '');
+  const off = items('shop').filter((x) => !x.done && list.some((w) => plain(w) === plain(x.text)));
+  for (const x of off) x.done = true;
+  if (off.length) save();
+  return off.map((x) => x.text);
 }
 
+// ---------- Meals ----------
 export function setMeal(dateMs, title, ingredients, by = store.state.meId) {
   const key = ymd(dateMs);
   let m = items('meal').find((x) => x.date === key);
@@ -247,31 +240,8 @@ function weatherCard({ big = false } = {}) {
   </${big ? 'div' : 'button'}>`;
 }
 
-// ---------- Understanding typed commands ----------
-// Returns null if it isn't a household command, so the normal rules run.
-export function parseHome(text, ref = now()) {
-  const t = text.trim();
-  let m = t.match(/^(?:please\s+)?(?:add|put|stick)\s+(.+?)\s+(?:to|on|onto)\s+(?:the\s+|our\s+)?(?:shopping(?:\s+list)?|list|shop)\s*[.!]?$/i);
-  if (m) return { type: 'shop', items: splitList(m[1]) };
-  m = t.match(/^(?:we\s+need|we(?:'re|’re| are)\s+(?:out of|low on|running low on)|out of|need to buy|buy|pick up some|shopping:)\s+(.+)$/i);
-  if (m && !/\b(at|by|before|on)\s+\d/.test(m[1])) return { type: 'shop', items: splitList(m[1]) };
-
-  m = t.match(new RegExp(`^(?:dinner|tea|supper)\\s+(?:on\\s+)?${DAY_RE}\\s*(?:is|will be|:|-|=)?\\s+(?:a\\s+)?(.+)$`, 'i'));
-  if (m) return { type: 'meal', date: dayFromWord(m[1], ref), title: m[2].replace(/[.!]+$/, '') };
-  m = t.match(new RegExp(`^(?:let'?s have\\s+|we'?re having\\s+|having\\s+)?(.+?)\\s+for\\s+(?:dinner|tea|supper)\\s*(?:on\\s+)?${DAY_RE}?\\s*[.!]?$`, 'i'));
-  if (m && m[1].split(/\s+/).length <= 6) return { type: 'meal', date: dayFromWord(m[2] || 'today', ref), title: m[1] };
-
-  m = t.match(/^(?:countdown(?: to)?|count down to)\s+(.+?)\s+(?:on\s+)?(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?$/i);
-  if (m) {
-    let y = m[4] ? +m[4] : new Date(ref).getFullYear();
-    if (y < 100) y += 2000;
-    let date = new Date(y, +m[3] - 1, +m[2]).getTime();
-    if (!m[4] && date < startOfDay(ref)) date = new Date(y + 1, +m[3] - 1, +m[2]).getTime();
-    return { type: 'countdown', title: capital(m[1]), date };
-  }
-  return null;
-}
-
+// ---------- Typed commands ----------
+// The rules for reading them are in understand.js.
 // Runs a parsed household command. Returns [main toast, sub toast].
 export function applyHome(cmd) {
   snapshot();

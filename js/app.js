@@ -4,7 +4,7 @@ import { store, PERSON_COLOURS, uid, demoData } from './store.js';
 import { interpret, parseLetter, startOfDay, addDays, atMinutes } from './parser.js';
 import {
   now, tick, fmtTime, fmtDay, fmtDate, fmtAgo, fmtIn, eventWhen, nameOf, isFor, eventsFor, whoLabel,
-  createRelay, sendNow, answer, snooze, relayForRecipient, relayForSender, relayStatus, nudgesFor, rundownFor, ifYes,
+  sendNow, answer, snooze, relayForRecipient, relayForSender, relayStatus, nudgesFor, rundownFor, ifYes,
 } from './brain.js';
 import { $, esc, I, avatar, openSheet, closeSheet, forceCloseSheet, toast, markUndo, takeUndo, rebaseUndo, applyTheme } from './ui.js';
 import { pickBackend, hasOnline } from './backend/index.js';
@@ -13,13 +13,15 @@ import { showSignIn, showFamilySetup, showPickPerson, showLoading, hideAuth, inv
 import { ask, checkServerAI, saveServerKey, aiMode, aiModeLabel, ownKey, testAI, aiRundown, FREE_ROUTER } from './ai.js';
 import {
   initHome, renderHome, renderKitchen, startKitchenClock, todayExtras, homeNudges, homeRundownLines,
-  parseHome, applyHome, homeClick, homeSubmit, weatherPlace,
+  homeClick, homeSubmit, weatherPlace,
 } from './home.js';
 
 import { initCare, guideCard, linkedCalendarsCard, safetyRows, clashNudges, clashWith, careClick, careSubmit, isLinked, linkedName } from './care.js';
-import { initRoutines, routineNudges, routineLines, routineClick, routineSubmit, tryRoutine } from './routines.js';
-import { initGifts, giftClick, giftSubmit, tryGift } from './gifts.js';
-import { initLifts, liftButtons, liftLabel, liftSection, liftClick, tryLift, liftAction } from './lifts.js';
+import { initRoutines, routineNudges, routineLines, routineClick, routineSubmit } from './routines.js';
+import { initGifts, giftClick, giftSubmit } from './gifts.js';
+import { initLifts, liftButtons, liftLabel, liftSection, liftClick } from './lifts.js';
+import { understand, withAnswer } from './understand.js';
+import { act, applyChange, ctxNow } from './act.js';
 import { initMuse, museCard, museClick } from './muse.js';
 
 const DAY = 864e5;
@@ -395,7 +397,7 @@ function renderAsk() {
       <div class="bubble-text">${esc(m.text).replace(/\n/g, '<br>')}</div>
       ${m.actions?.length ? `<ul class="did">${m.actions.map((a) => `<li>${I.check}<span>${esc(a)}</span></li>`).join('')}</ul>` : ''}
       <time>${esc(fmtAgo(m.at))}</time>
-    </div>`).join('');
+    </div>${m.choices?.length && m === chat.at(-1) && !ui.askBusy ? `<div class="chips wrap">${m.choices.map((o, i) => `<button class="chip" data-action="chat-pick" data-n="${i}">${esc(o.label)}</button>`).join('')}</div>` : ''}`).join('');
   return `
     ${intro}
     <div class="chat">${bubbles}
@@ -405,7 +407,8 @@ function renderAsk() {
     ${chat.length ? '<div class="row" style="margin-top:6px"><button class="btn sm ghost" data-action="clear-chat">Clear this conversation</button></div>' : ''}`;
 }
 
-async function runAsk(text) {
+// `undoTo` also takes back anything done just before this was asked.
+async function runAsk(text, undoTo = null) {
   if (ui.askBusy) return;
   ui.askBusy = true;
   if (location.hash !== '#ask') location.hash = '#ask';
@@ -413,7 +416,7 @@ async function runAsk(text) {
   try {
     const { reply, undo } = await ask(text);
     if (undo) {
-      markUndo(undo);
+      markUndo(undoTo || undo);
       toast('Done', reply.actions.join(' · '), { undo: true });
     }
   } catch (e) {
@@ -854,9 +857,10 @@ function emailPreview(text) {
   box.innerHTML = `<div class="preview">
     <div class="k">Found ${found.length === 1 ? 'one thing' : `${found.length} things`}</div>
     ${found.map((r, i) => `<div class="found">
-      <input type="checkbox" name="pick" value="${i}" ${have(r) ? '' : 'checked'} aria-label="Add ${esc(r.title)}">
+      <input type="checkbox" name="pick" value="${i}" ${have(r) || r.check ? '' : 'checked'} aria-label="Add ${esc(r.title)}">
       <div><input name="title${i}" value="${esc(r.title)}" aria-label="Title" maxlength="120">
         <div class="when">${esc(foundWhen(r))}${r.location ? ` · ${esc(r.location)}` : ''}${have(r) ? ' · already in the calendar' : ''}</div>
+        ${r.check ? `<div class="when check-this">Check this one: ${esc(r.check)}</div>` : ''}
         ${r.notes ? `<div class="when">${esc(r.notes)}</div>` : ''}
         <div class="chips wrap">${store.state.people.map((p) => `<button type="button" class="chip sm" data-action="email-person" data-id="${p.id}" data-n="${i}" aria-pressed="${r.people.includes(p.id) || r.people.includes('all')}">${esc(p.name)}</button>`).join('')}</div>
       </div></div>`).join('')}
@@ -918,69 +922,62 @@ function timeRow(a = '19:00', b = '21:00') {
 
 
 // ---------- The text box ----------
+let toAsk = []; // questions still to settle: [{ question, options, ask, rest, text, source }]
+
+// Works out everything that was typed, does what's clear and asks about the rest.
 function handleInput(text, source = 'text') {
-  const t = now();
-  const ctx = { people: store.state.people, meId: store.state.meId, now: t };
-  const home = parseHome(text, t);
-  if (home) {
-    const [main, sub] = applyHome(home);
-    toast(main, sub, { undo: true });
-    return true;
-  }
-  snapshot();
-  const routine = tryGift(text) || tryRoutine(text);
-  if (routine) { toast(...routine, { undo: true }); return true; }
-  const lift = tryLift(text);
-  if (lift) { render(); toast(...lift, { undo: true }); return true; }
-  const r = interpret(text, ctx);
-
-  // Questions and "remember that..." go to the assistant; everything the
-  // simple rules understand (events, messages, to-dos) is handled instantly.
-  const question = /\?\s*$/.test(text) || /^(what|when|who|where|whats|what’s|what's|is|are|does|do|has|have|am|how|any|should)\b/i.test(text.trim());
-  const memory = /^(please\s+)?(remember|note)\s+that\b/i.test(text.trim());
-  const relayed = r.type === 'relay' && !r.self;
-  if (store.state.prefs.composerAI !== false && !relayed && (question || memory)) {
-    runAsk(text);
-    return true;
-  }
-
-  if (r.type === 'event') {
-    const dupe = store.state.events.find((e) => e.start === r.start && e.title.toLowerCase() === r.title.toLowerCase());
-    if (dupe) {
-      toast('That’s already in the calendar', `${dupe.title} · ${whoLabel(dupe)} · ${eventWhen(dupe, t)}`);
-      return true;
+  const ctx = ctxNow();
+  const before = store.snapshot();
+  const said = [];
+  const asks = [];
+  let chat = null;
+  for (const part of understand(text, ctx)) {
+    let out = act(part, source);
+    if (out.chat && store.state.prefs.composerAI === false) {
+      const r = interpret(part.text, ctx);
+      out = r.type === 'unknown' ? {} : act({ ...part, r }, source);
     }
-    const ev = { id: uid(), title: r.title, people: r.people, start: r.start, end: r.end, allDay: r.allDay, source, createdBy: store.state.meId, repeat: r.repeat || null, repeatUntil: r.repeatUntil || null, skips: [] };
-    store.state.events.push(ev, ...(r.more || []).map((x) => ({ ...ev, id: uid(), ...x })));
-    store.save();
-    toast(`Added to the calendar: ${r.title}`, clashWith(ev) || `${whoLabel(ev)} · ${eventWhen(ev, t)}${ev.repeat ? ` · ${REPEATS[ev.repeat].toLowerCase()}` : ''}`, { undo: true });
-    render();
-    return true;
+    if (out.said) said.push(out.said);
+    if (out.ask) asks.push({ ...out.ask, source });
+    if (out.chat) chat = chat ? `${chat} ${part.text}` : part.text;
   }
-
-  if (r.type === 'relay') {
-    const made = createRelay({ from: store.state.meId, ...r, action: r.kind === 'ask' ? liftAction(r.text) : null });
-    store.save();
-    if (r.self) {
-      toast('Added to your to-dos', 'I’ll nudge you at good moments until it’s done.', { undo: true });
-    } else {
-      const names = made.map((x) => nameOf(x.to)).join(' & ');
-      const verb = r.kind === 'ask' ? 'ask' : r.kind === 'remind' ? 'remind' : 'tell';
-      const first = made[0];
-      const when = first.status !== 'queued' ? 'now' : fmtIn(first.deliverAt, t);
-      if (first.status === 'queued') {
-        toast(`Got it. I’ll ${verb} ${names} ${when}.`, made[0].action ? 'If they say yes, the calendar updates itself.' : 'That’s their next good moment, so it won’t interrupt.', { undo: true });
-      } else {
-        toast(`Sent. ${names} ${made.length > 1 ? 'are' : 'is'} usually free about now.`, made[0].action ? 'If they say yes, the calendar updates itself.' : '', { undo: true });
-      }
-    }
-    render();
-    return true;
-  }
-
-  if (store.state.prefs.composerAI !== false) { runAsk(text); return true; }
-  toast('I didn’t catch that', 'Try something like “' + eg().kid + ' dentist Thursday 3pm” or “ask ' + eg().other + ' to get milk”.');
+  if (said.length) { markUndo(before); render(); }
+  if (chat && !asks.length) { runAsk(chat, said.length ? before : null); return true; }
+  const [main, sub] = said.length > 1 ? [`Done: ${said.length} things`, said.map(([x]) => x).join(' · ')] : said[0] || [];
+  if (asks.length) { toAsk = [...asks, ...toAsk]; askSheet(main ? (said.length > 1 ? `${main}. ${sub}` : main) : ''); return true; }
+  if (main) { toast(main, sub, { undo: true }); return true; }
+  toast('I didn’t catch that', 'Try something like “Harry dentist Thursday 3pm” or “ask Mum about my black tie”.');
   return false;
+}
+
+// "Is that 7am or 7pm?"
+function askSheet(done = '') {
+  const q = toAsk[0];
+  if (!q) return;
+  openSheet(`
+    <h2>${esc(q.question)}</h2>
+    <p class="sub">${done ? `${esc(done)}<br>` : ''}You said “${esc(q.text)}”</p>
+    <div class="choices">${q.options.map((o, i) => `<button type="button" class="btn" data-action="settle" data-n="${i}">${esc(o.label)}</button>`).join('')}</div>
+    ${q.ask ? `<form data-form="settle" autocomplete="off"><div class="field"><label for="settleInput">${q.ask === 'what' ? 'What is it?' : q.options.length ? 'Or say when' : 'Say when'}</label>
+      <input id="settleInput" name="value" placeholder="${q.ask === 'what' ? 'e.g. dentist' : 'e.g. Thursday 3pm'}" required></div>
+      <div class="row end"><button type="button" class="btn ghost" data-action="settle-skip">Leave it</button><button class="btn primary" type="submit">Save</button></div></form>`
+    : '<div class="row end"><button type="button" class="btn ghost" data-action="settle-skip">Leave it</button></div>'}`);
+}
+
+// Someone picked an answer: carry on, then ask the next one if there is one.
+function settle(option) {
+  const q = toAsk.shift();
+  forceCloseSheet();
+  if (option.event) pickedChange(option);
+  else handleInput(option.text, q.source);
+  if (toAsk.length && $('#sheet').hidden) askSheet();
+}
+
+function pickedChange(o) {
+  if (o.op === 'open') { toAsk = []; eventSheet(o.event, o.at); return; }
+  snapshot();
+  const [main, sub] = applyChange(o);
+  render(); toast(main, sub, { undo: true });
 }
 
 
@@ -1321,6 +1318,14 @@ function onClick(ev) {
 
     // ----- Ask -----
     case 'ask-suggest': runAsk(el.dataset.text); break;
+    case 'chat-pick': {
+      const o = store.state.chat.at(-1)?.choices?.[+el.dataset.n];
+      if (!o) break;
+      if (o.event) { delete store.state.chat.at(-1).choices; pickedChange(o); } else runAsk(o.text);
+      break;
+    }
+    case 'settle': { const o = toAsk[0]?.options[+el.dataset.n]; if (o) settle(o); break; }
+    case 'settle-skip': toAsk.shift(); forceCloseSheet(); askSheet(); break;
     case 'clear-chat':
       if (!confirm('Clear your conversation with the assistant? Anything it added or remembered stays.')) break;
       Promise.resolve(backend.clearChat?.()).then(() => { store.state.chat = []; store.save(); render(); })
@@ -1408,6 +1413,11 @@ function onSubmit(ev) {
   if (!form) return;
   ev.preventDefault();
   const kind = form.dataset.form;
+  if (kind === 'settle') {
+    const typed = form.elements.value.value.trim();
+    if (typed && toAsk[0]) settle({ text: withAnswer(toAsk[0], typed) });
+    return;
+  }
   if (homeSubmit(form, kind) || routineSubmit(form, kind) || giftSubmit(form, kind) || careSubmit(form, kind)) return;
 
   if (kind === 'reply') {

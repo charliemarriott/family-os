@@ -823,3 +823,8 @@ body.sheet-open { overflow: hidden; }
 .sheet .code { margin: 0; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card-2); font: 600 20px/1.4 ui-monospace, Menlo, monospace; text-align: center; overflow-wrap: anywhere; }
 /* The close button floats, so the first lines keep clear of it. */
 .sheet-x ~ h2, .sheet-x ~ h2 + .sub { padding-right: 36px; }
+
+/* "Is that 7am or 7pm?" */
+.choices { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+.choices .btn { justify-content: flex-start; text-align: left; white-space: normal; }
+.found .check-this { color: var(--ink); font-weight: 600; }

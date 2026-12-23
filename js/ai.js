@@ -9,11 +9,14 @@
 // take actions: add to the calendar, pass on messages, remember things.
 
 import { store, uid } from './store.js';
-import { interpret, planFor, extractWhen, startOfDay, addDays, personByWord } from './parser.js';
+import { planFor, extractWhen, startOfDay, addDays, personByWord } from './parser.js';
+import { understand, withAnswer } from './understand.js';
+import { act, ctxNow } from './act.js';
+import { aisleFor } from './shared/aisles.js';
 import { now, fmtTime, fmtDay, eventsFor, whoLabel, nameOf, createRelay, relayForSender, liftOf, wantsLift, setLift } from './brain.js';
-import { tryLift, liftAction } from './lifts.js';
+import { liftAction } from './lifts.js';
 import { REPEATS } from './shared/recur.js';
-import { homeContext, addShopping, setMeal, mealOn, starsThisWeek } from './home.js';
+import { homeContext, addShopping, setMeal, mealOn, starsThisWeek, countdowns } from './home.js';
 
 const DAY = 864e5;
 const KEY_STORE = 'familyos.openrouterKey';
@@ -254,22 +257,62 @@ export function applyActions(actions, source = 'ai') {
 }
 
 // ---------- The demo brain (no AI) ----------
-function demoAnswer(text) {
+// Does everything that was asked, and answers any questions, in one reply.
+function demoAnswer(text, last) {
+  const ctx = ctxNow();
+  // "Thursday 3pm", in answer to "When is the dentist?"
+  if (last?.pending) {
+    const w = extractWhen(text, ctx.now);
+    if (last.pending.ask === 'when' ? (w.date !== null || w.minutes !== null || /^\d{1,2}$/.test(text.trim())) && !w.rest : understand(text, ctx)[0]?.r.type !== 'question') text = withAnswer(last.pending, text);
+  }
+  const replies = [];
+  const did = [];
+  const actions = [];
+  let more = {};
+  for (const part of understand(text, ctx)) {
+    const out = act(part, 'text');
+    if (out.said) did.push(part.r.type === 'event' ? out.said.filter(Boolean).join(' · ') : out.said[0]);
+    else if (out.ask && !more.choices) { replies.push(out.ask.question); more = { choices: out.ask.options, ...(out.ask.ask && { pending: { ask: out.ask.ask, rest: out.ask.rest } }) }; }
+    else if (out.ask) replies.push(`Then tell me again about “${part.text}”.`);
+    else { const a = part.r.type === 'unknown' ? smallTalk(part.text) : answerQuestion(part.text); replies.push(a.reply); actions.push(...a.actions); }
+  }
+  if (!replies.length && !did.length) replies.push(smallTalk('').reply);
+  return { reply: replies.join(' ') || 'Done.', actions, did, ...more };
+}
+
+const smallTalk = (text) => ({
+  reply: /^(?:thanks?|thank you|ta|cheers)\b/i.test(text) ? 'You’re welcome.' : 'I can answer questions about the calendar, add things, pass messages on and remember facts. Try “what’s on tomorrow?” or “Harry dentist Thursday 3pm”. I’m running on simple rules for now; real AI switches on in Settings.',
+  actions: [],
+});
+
+function answerQuestion(text) {
   const s = store.state;
   const t = now();
-  const lower = text.toLowerCase().trim();
+  const lower = text.toLowerCase().trim().replace(/^(?:(?:can|could|would|will) (?:you|u) |please )*(?:tell me|show me|check|see|find out) (?=wh|how|if|the|my)/, '');
 
   // "remember that ..." / "note that ..."
-  let m = lower.match(/^(?:please\s+)?(?:remember|note|don'?t forget)\s+(?:that\s+)(.+)$/i);
+  let m = lower.match(/^(?:please\s+)?(?:remember|note|don['’]?t forget)\s+(?:that\s+)(.+)$/i);
   if (m) {
-    const fact = text.trim().replace(/^(?:please\s+)?(?:remember|note|don'?t forget)\s+that\s+/i, '');
-    const firstWord = fact.split(/\s+/)[0];
+    const fact = text.trim().replace(/^(?:please\s+)?(?:remember|note|don['’]?t forget)\s+that\s+/i, '');
+    const firstWord = fact.split(/\s+/)[0].replace(/^i['’]m$/i, 'i');
     const who = personByWord(firstWord, s.people, s.meId);
     const priv = /\b(just for me|private|privately|only me)\b/i.test(fact);
     return {
       reply: priv ? 'Got it. I’ll keep that just for you.' : 'Got it. I’ll remember that.',
       actions: [{ type: 'remember', about: who?.id || 'all', text: capital(fact.replace(/\s*\(?(just for me|private|privately|only me)\)?\s*/i, ' ').trim()), private: priv }],
     };
+  }
+
+  // "How many sleeps until Christmas?"
+  m = lower.match(/^how (?:many (?:days|sleeps|weeks)|long)(?: is it| are there| left)?(?: now)? (?:until|till|til|to|before) (?:the |my |our )?(.+?)\??$/);
+  if (m) {
+    const what = m[1].replace(/['’]s\b/g, '’s');
+    const w = extractWhen(/^(christmas|xmas)$/.test(what) ? 'christmas day' : what, t);
+    const c = countdowns(t).find((x) => what.includes(x.title.toLowerCase()) || x.title.toLowerCase().includes(what));
+    const e = c ? null : findEvents(what, t)[0];
+    const at = c?.date ?? e?.start ?? w.date;
+    if (at != null) { const n = Math.round((startOfDay(at) - startOfDay(t)) / DAY); return { reply: n === 0 ? 'It’s today!' : `${n} ${n === 1 ? 'day' : 'days'} to go.`, actions: [] }; }
+    return { reply: 'I don’t know when that is. Tell me the date and I’ll keep count.', actions: [] };
   }
 
   // What do you remember?
@@ -281,15 +324,21 @@ function demoAnswer(text) {
   }
 
   // Household questions.
-  if (/\b(dinner|tea tonight|for tea|eating tonight|meal plan)\b/.test(lower)) {
-    const tmr = /\btomorrow\b/.test(lower);
-    const day = addDays(startOfDay(t), tmr ? 1 : 0);
-    const m = mealOn(day);
+  if (/\b(dinner|tea tonight|tea tomorrow|for tea|eating|meal plan)\b/.test(lower)) {
+    const day = extractWhen(text, t, { loose: true }).date ?? startOfDay(t);
+    const label = fmtDay(day, t).toLowerCase() === 'today' ? 'tonight' : fmtDay(day, t).toLowerCase() === 'tomorrow' ? 'tomorrow' : fmtDay(day, t);
+    const meal = mealOn(day);
     if (/\b(week|plan)\b/.test(lower)) {
       const list = Array.from({ length: 7 }, (_, i) => addDays(startOfDay(t), i)).map((d) => [d, mealOn(d)]).filter(([, x]) => x);
       return { reply: list.length ? `This week: ${list.map(([d, x]) => `${fmtDay(d)} ${x.title}`).join(', ')}.` : 'Nothing’s planned yet. Try “dinner Friday fish and chips”.', actions: [] };
     }
-    return { reply: m ? `${tmr ? 'Tomorrow' : 'Tonight'}: ${m.title}.` : `Nothing planned for ${tmr ? 'tomorrow' : 'tonight'} yet. Say “dinner ${tmr ? 'tomorrow' : 'tonight'} is…” and I’ll add it.`, actions: [] };
+    return { reply: meal ? `${capital(label)}: ${meal.title}.` : `Nothing planned for ${label} yet. Say “dinner ${label} is…” and I’ll add it.`, actions: [] };
+  }
+  // "Do we have any milk?"
+  m = lower.match(/^(?:do we (?:have|need)|have we got|are we out of|is there|any)\s+(?:any\s+|more\s+|some\s+)*([a-z ]+?)(?:\s+left| on the list)?\??$/);
+  if (m && aisleFor(m[1]) !== 'Other') {
+    const on = s.items.some((x) => x.kind === 'shop' && !x.done && x.text.toLowerCase().replace(/s$/, '') === m[1].replace(/s$/, ''));
+    return { reply: on ? `${capital(m[1])} is on the shopping list, so probably not.` : `I can’t see the cupboards, but ${m[1]} isn’t on the shopping list. Say “add ${m[1]}” if you need it.`, actions: [] };
   }
   if (/\b(shopping|what do we need|need from the shop|the list)\b/.test(lower)) {
     const list = s.items.filter((x) => x.kind === 'shop' && !x.done);
@@ -301,7 +350,6 @@ function demoAnswer(text) {
     return { reply: board.length ? `Stars this week: ${board.map(([p, n]) => `${nameOf(p)} ${n}`).join(', ')}.` : 'No chores done yet this week.', actions: [] };
   }
 
-  const question = /\?$/.test(lower) || /^(what|when|who|where|is|are|does|do|have|has|am|can|should|how|any)\b/.test(lower);
   // "Who's taking Harry to football?"
   if (/^who(?:['’]s| is| will)\b.*\b(taking|take|driving|drive|picking|collecting)\b/.test(lower)) {
     const all = eventsFor('all', t, t + 7 * DAY).filter((e) => e.start >= t && (wantsLift(e) || (liftOf(e) && liftOf(e) !== 'none')));
@@ -310,49 +358,37 @@ function demoAnswer(text) {
     if (!list.length) return { reply: 'Nobody needs a lift in the next week.', actions: [] };
     return { reply: list.map((e) => `${whoLabel(e)} to ${e.title}, ${fmtDay(e.start)} at ${fmtTime(e.start)}: ${liftOf(e) ? nameOf(liftOf(e)) : 'nobody yet'}.`).join(' '), actions: [] };
   }
-  if (question) {
-    const who = s.people.find((p) => new RegExp(`\\b${p.name.toLowerCase()}\\b`).test(lower))
-      || (/\b(mum|mom)\b/.test(lower) && store.person('mum')) || (/\bdad\b/.test(lower) && store.person('dad'));
-    const pid = /\b(everyone|family|we|us)\b/.test(lower) ? 'all' : who?.id || s.meId;
-    const label = pid === 'all' ? 'the family' : pid === s.meId ? 'you' : nameOf(pid);
+  const who = s.people.find((p) => new RegExp(`\\b${p.name.toLowerCase()}\\b`).test(lower))
+    || (/\b(mum|mom)\b/.test(lower) && store.person('mum')) || (/\bdad\b/.test(lower) && store.person('dad'));
+  const pid = /\b(everyone|family|we|us)\b/.test(lower) ? 'all' : who?.id || s.meId;
+  const label = pid === 'all' ? 'the family' : pid === s.meId ? 'you' : nameOf(pid);
 
-    // "when is the dentist?"
-    const when = lower.match(/^when(?:'s| is| are| does| do)?\s+(?:the\s+|my\s+|our\s+|[a-z]+'s\s+)?(.+?)\??$/);
-    if (when) {
-      const words = when[1].split(/\s+/).filter((w) => w.length > 2 && !s.people.some((p) => p.name.toLowerCase() === w));
-      const hit = eventsFor('all', t, t + 366 * DAY).filter((e) => words.some((w) => e.title.toLowerCase().includes(w))).sort((a, b) => a.start - b.start)[0];
-      if (hit) return { reply: `${hit.title} is ${fmtDay(hit.start).toLowerCase() === 'today' ? 'today' : fmtDay(hit.start)}${hit.allDay ? '' : ` at ${fmtTime(hit.start)}`}, for ${whoLabel(hit)}.`, actions: [] };
-      return { reply: 'I can’t find that in the calendar. If you tell me when it is, I’ll add it.', actions: [] };
-    }
-
-    // "what's on tomorrow?", "is Harry busy Thursday?"
-    const w = extractWhen(text, t);
-    let from = startOfDay(t); let to = addDays(from, 1); let span = 'today';
-    if (w.date !== null) { from = w.date; to = addDays(from, 1); span = fmtDay(from).toLowerCase() === 'tomorrow' ? 'tomorrow' : `on ${fmtDay(from)}`; }
-    if (/\bthis week\b/.test(lower)) { from = startOfDay(t); to = addDays(from, 7); span = 'over the next week'; }
-    if (/\bweekend\b/.test(lower)) { const wd = new Date(t).getDay(); from = addDays(startOfDay(t), (6 - wd + 7) % 7); to = addDays(from, 2); span = 'at the weekend'; }
-    const list = eventsFor(pid, from, to);
-    if (!list.length) return { reply: `Nothing in the calendar for ${label} ${span}.`, actions: [] };
-    const items = list.map((e) => `${e.title}${pid === 'all' ? ` (${whoLabel(e)})` : ''} ${e.allDay ? 'all day' : `at ${fmtTime(e.start)}`}${to - from > 1.5 * DAY ? ` ${fmtDay(e.start)}` : ''}`);
-    const whoHas = label === 'you' ? 'you’ve got' : `${label} has`;
-    return { reply: `${capital(span)}, ${whoHas} ${items.length === 1 ? 'one thing' : `${items.length} things`}: ${items.join('; ')}.`, actions: [] };
+  // "when is the dentist?", "what time is football tomorrow?"
+  const when = lower.match(/^(?:when|what (?:time|day|date))(?:['’]?s| is| are| does| do)?\s+(?:the\s+|my\s+|our\s+|next\s+)*(.+?)\??$/);
+  if (when) {
+    const w = extractWhen(when[1], t, { loose: true });
+    const hit = findEvents(when[1], t, who?.id, w.date);
+    if (hit.length) return { reply: `${hit[0].title} is ${fmtDay(hit[0].start, t).toLowerCase() === 'today' ? 'today' : fmtDay(hit[0].start, t).toLowerCase() === 'tomorrow' ? 'tomorrow' : fmtDay(hit[0].start, t)}${hit[0].allDay ? '' : ` at ${fmtTime(hit[0].start)}`}, for ${whoLabel(hit[0])}.`, actions: [] };
+    return { reply: 'I can’t find that in the calendar. If you tell me when it is, I’ll add it.', actions: [] };
   }
 
-  // Otherwise treat it like the main box: lifts, events, messages, to-dos.
-  const lift = tryLift(text);
-  if (lift) return { reply: `Done. ${lift[0]}.`, actions: [] };
-  const r = interpret(text, { people: s.people, meId: s.meId, now: t });
-  if (r.type === 'event') {
-    const pad2 = (ms) => localStamp(ms);
-    return { reply: 'Done, that’s in the calendar.', actions: [{ type: 'add_event', title: r.title, people: r.people, start: r.allDay ? pad2(r.start).slice(0, 10) : pad2(r.start), end: pad2(r.end), allDay: r.allDay, repeat: r.repeat }] };
-  }
-  if (r.type === 'relay' && !r.self) {
-    return { reply: 'Okay. I’ll pass that on at their next good moment.', actions: [{ type: 'relay', kind: r.kind, to: r.to, text: r.text }] };
-  }
-  if (r.type === 'relay' && r.self) {
-    return { reply: 'Added to your to-dos. I’ll nudge you at good moments until it’s done.', actions: [{ type: 'todo', text: r.text }] };
-  }
-  return { reply: 'I’m running on simple rules for now, so I can do calendar questions, adding things, passing messages on and remembering facts. Real AI switches on in Settings.', actions: [] };
+  // "what's on tomorrow?", "is Harry busy Thursday?"
+  const w = extractWhen(text, t);
+  let from = startOfDay(t); let to = addDays(from, 1); let span = 'today';
+  if (w.date !== null) { from = w.date; to = addDays(from, 1); span = fmtDay(from).toLowerCase() === 'tomorrow' ? 'tomorrow' : `on ${fmtDay(from)}`; }
+  if (/\bthis week\b/.test(lower)) { from = startOfDay(t); to = addDays(from, 7); span = 'over the next week'; }
+  if (/\bweekend\b/.test(lower)) { const wd = new Date(t).getDay(); from = addDays(startOfDay(t), (6 - wd + 7) % 7); to = addDays(from, 2); span = 'at the weekend'; }
+  const list = eventsFor(pid, from, to);
+  if (!list.length) return { reply: `Nothing in the calendar for ${label} ${span}.`, actions: [] };
+  const items = list.map((e) => `${e.title}${pid === 'all' ? ` (${whoLabel(e)})` : ''} ${e.allDay ? 'all day' : `at ${fmtTime(e.start)}`}${to - from > 1.5 * DAY ? ` ${fmtDay(e.start)}` : ''}`);
+  const whoHas = label === 'you' ? 'you’ve got' : `${label} has`;
+  return { reply: `${capital(span)}, ${whoHas} ${items.length === 1 ? 'one thing' : `${items.length} things`}: ${items.join('; ')}.`, actions: [] };
+}
+
+// Coming events with a word in common, soonest first.
+function findEvents(text, t, personId = null, date = null) {
+  const words = text.toLowerCase().split(/[^\p{L}’']+/u).map((w) => w.replace(/['’]?s$/, '')).filter((w) => w.length > 2 && !/^(?:the|next|until|tomorrow|today|start|for|and)$/.test(w) && !personByWord(w, store.state.people, store.state.meId));
+  return eventsFor(personId || 'all', date ?? t, date === null ? t + 366 * DAY : addDays(date, 1)).filter((e) => words.some((w) => e.title.toLowerCase().includes(w))).sort((a, b) => a.start - b.start);
 }
 
 function capital(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; }
@@ -362,15 +398,17 @@ function capital(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; }
 // assistant's chat message.
 export async function ask(text) {
   const s = store.state;
+  const last = s.chat.at(-1);
   const userMsg = { id: uid(), role: 'user', text, at: now() };
   s.chat.push(userMsg);
+  const before = store.snapshot();
   store.save();
 
   let result;
   let usedMode = aiMode();
   try {
     if (usedMode === 'demo') {
-      result = demoAnswer(text);
+      result = demoAnswer(text, last);
     } else {
       const history = s.chat.slice(-12, -1).map((m) => ({ role: m.role, content: m.role === 'assistant' ? JSON.stringify({ reply: m.text, actions: [] }) : m.text }));
       const raw = await callModel([
@@ -382,14 +420,13 @@ export async function ask(text) {
     }
   } catch (e) {
     // If the AI can't be reached, fall back to the demo brain rather than fail.
-    result = demoAnswer(text);
+    result = demoAnswer(text, last);
     result.reply = `${result.reply}\n\n(${e.message} I used the simple built-in rules instead.)`;
     usedMode = 'demo';
   }
 
-  const before = store.snapshot();
-  const done = applyActions(result.actions, usedMode === 'demo' ? 'text' : 'ai');
-  const reply = { id: uid(), role: 'assistant', text: result.reply, actions: done.length ? done : null, at: now(), mode: usedMode };
+  const done = [...(result.did || []), ...applyActions(result.actions, usedMode === 'demo' ? 'text' : 'ai')];
+  const reply = { id: uid(), role: 'assistant', text: result.reply, actions: done.length ? done : null, at: now(), mode: usedMode, ...(result.choices && { choices: result.choices }), ...(result.pending && { pending: result.pending }) };
   s.chat.push(reply);
   store.save();
   return { reply, undo: done.length ? before : null };

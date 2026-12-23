@@ -123,7 +123,8 @@ export function whyThisMoment(personId, at) {
 
 // ---------- Relays ----------
 // `plan` is what a yes would put in the calendar, `action` a lift it would settle.
-export function createRelay({ from, to, kind, text, notBefore, urgent, self, plan, action }) {
+// `exact` means they gave a time ("at 5"), so it doesn't wait for a good moment.
+export function createRelay({ from, to, kind, text, notBefore, urgent, self, plan, action, exact }) {
   const t = now();
   const created = [];
   for (const target of to) {
@@ -133,7 +134,7 @@ export function createRelay({ from, to, kind, text, notBefore, urgent, self, pla
       urgent: !!urgent, self: !!self,
       action: action || (plan ? { type: 'event', title: plan.title, start: plan.start, end: plan.end, allDay: plan.allDay, people: [...new Set([...plan.people, ...(plan.them ? [target] : [])])] } : null),
     };
-    relay.deliverAt = urgent ? t : nextGoodMoment(target, Math.max(t, notBefore || 0));
+    relay.deliverAt = urgent ? t : exact && notBefore > t ? notBefore : nextGoodMoment(target, Math.max(t, notBefore || 0));
     // If the good moment is in the next few minutes anyway, just send it now.
     if (relay.deliverAt - t <= 5 * MIN) relay.deliverAt = t;
     store.state.relays.push(relay);
