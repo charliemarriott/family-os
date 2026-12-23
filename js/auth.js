@@ -71,7 +71,7 @@ export function showSignIn(backend, { onSignedIn, mode = 'signin' }) {
 
     ${backend.isDemo ? `
     <div class="demo-note">
-      <b>Demo mode.</b> Accounts and data are saved in this browser only, so nothing is shared between phones yet.
+      <b>Demo mode.</b> Accounts and data are saved in this browser only.${location.hostname.endsWith('.github.io') ? ' The real Family OS, shared between phones, is at <a href="https://family-os-ten-orpin.vercel.app/app.html">family-os-ten-orpin.vercel.app</a>.' : ''}
       <button class="btn sm" data-auth="guest" type="button">Just look around</button>
     </div>` : ''}
   `);

@@ -61,33 +61,52 @@ personal agents and photo storage.
   calendar to Apple, Google or Outlook.
 - The assistant knows about the lists and can add shopping and plan meals.
 - Keyboard shortcuts on a laptop: `/` or Ctrl/Cmd+K to type, 1 to 5 to switch sections.
-- Hosted on **Vercel** (free plan) as well as GitHub Pages. `vercel.json` sets the headers.
+- Hosted on **Vercel** (free plan), with a demo on GitHub Pages.
+
+## What's new in version four
+
+- **Real accounts and one shared family**, on a free Neon database. The first
+  person starts the family with a private set-up link; everyone else joins with
+  the invite code.
+- **Works with no signal.** Changes are kept on the phone and sent later. Two
+  people changing the same thing at once doesn't lose either change.
+- **Repeating events**: `Sam swimming every Tuesday 4:30pm`. Tap any event to
+  change it, or delete just one of a repeat.
+- **Notifications** on a locked phone, at each person's good moments.
+- **A private calendar link**, so Google or Apple Calendar (and any assistant
+  that reads those) can show the family calendar.
+- **Private means private.** Messages only reach the two people involved, and
+  "just for me" memories only reach you. The server enforces it, not the app.
 
 ## Demo mode and online mode
 
-With `js/config.js` empty, Family OS runs in **demo mode**: accounts and data
-live in that one browser. Everything works, but phones don't share.
+With no database, Family OS runs in **demo mode**: accounts and data live in
+that one browser. GitHub Pages is always demo mode, and `app.html?demo` opens
+the made-up family anywhere.
 
-Filling in the two Supabase values in `js/config.js` switches on **online
-mode**: real accounts, Google sign-in, one shared database with live updates
-between phones, and the assistant running on the server so the OpenRouter key is
-never in the app. Step-by-step instructions, with every click:
-[docs/SETUP.md](docs/SETUP.md).
+On Vercel, setting `DATABASE_URL` switches on **online mode**. The tables are
+made automatically. See [docs/SETUP.md](docs/SETUP.md).
 
 ## Honest limits
 
-- **Nudges only arrive while the app is open.** Alerts on a locked phone need
-  push notifications from a server. That's a later step.
-- **Free AI has a daily limit** (about 50 questions a day across the family on a
-  free OpenRouter account). When it runs out, the assistant falls back to rules.
-- **All the family data is made up.** The repository is public. Make it private
-  before any real family details go in (see docs/SETUP.md).
+- **iPhones only allow notifications after "Add to Home Screen"**, then turning
+  them on in Settings.
+- **Google can take hours to refresh a subscribed calendar.** Apple is quicker.
+- **Free AI has a daily limit** and free models may keep or learn from what
+  they're sent. Without an AI key the assistant uses simple rules.
+- **No email service**, so there are no "forgot password" emails. Whoever set
+  up the family can give someone a temporary password from Family.
+- **Backups are short**: Neon's free plan can only go back a few hours.
+  Settings, Download a copy keeps your own.
+- No real family data belongs in this repository, which is public. It lives
+  only in the database.
 
 ## Trying it
 
-- Open the folder through any simple web server, for example
-  `python3 -m http.server` in this folder, then visit http://localhost:8000
-  for the showcase page or http://localhost:8000/app.html for the app.
+- `npm install`, then `npm run dev`, then http://localhost:3000/app.html. Add
+  `DATABASE_URL=postgres://...` in front for online mode.
+- `npm test` runs the tests. Set `TEST_DATABASE_URL` to an empty Postgres
+  database (it gets wiped) to include the server ones.
 - Tap **Just look around** for a ready-made demo, or create an account.
 - In **Settings → Try it out** you can view as someone else, or jump the clock
   forward to watch messages arrive at good moments and reminders get chased.
@@ -107,10 +126,11 @@ never in the app. Step-by-step instructions, with every click:
 | `js/parser.js` | Understands what people type |
 | `js/brain.js` | Good moments, chasing, nudges and rundowns |
 | `js/store.js` | The data while the app is open, and the demo family |
-| `js/backend/` | Where data is saved: this browser (demo) or Supabase (online) |
-| `js/config.js` | Switches online mode on |
-| `js/vendor/supabase.js` | Supabase's own library, bundled (MIT licence) |
-| `supabase/` | Database set-up and the server-side AI function |
+| `js/backend/` | Where data is saved: this browser (`local.js`) or the shared database (`online.js`, `sync.js`) |
+| `js/shared/` | Dates, repeats and calendar files, used by the app and the server |
+| `api/`, `server/` | The server: accounts, who can see what, notifications, AI |
+| `db/` | The database tables, applied automatically |
+| `tests/` | Tests, and a local server |
 | `manifest.webmanifest`, `sw.js`, `icons/` | Makes it installable and work offline |
 
 No build step. No paid services.
