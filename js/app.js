@@ -1,7 +1,7 @@
 // Family OS: the screens and buttons.
 
 import { store, PERSON_COLOURS, uid, demoData } from './store.js';
-import { interpret, parseLetter, startOfDay } from './parser.js';
+import { interpret, parseLetter, startOfDay, addDays, atMinutes } from './parser.js';
 import {
   now, tick, fmtTime, fmtDay, fmtDate, fmtAgo, fmtIn, eventWhen, nameOf, isFor, eventsFor, whoLabel,
   createRelay, sendNow, answer, snooze, relayForRecipient, relayForSender, relayStatus, nudgesFor, rundownFor, ifYes,
@@ -74,16 +74,9 @@ function mondayOf(ms) {
   return d.getTime();
 }
 
-function addDays(ms, n) {
-  const d = new Date(ms);
-  d.setDate(d.getDate() + n);
-  return d.getTime();
-}
-
 function waitingForMe() {
   return store.state.relays.filter((r) => r.to === store.state.meId && r.status === 'delivered');
 }
-
 
 // ---------- Rendering ----------
 const TITLES = { today: 'Today', calendar: 'Calendar', messages: 'Messages', home: 'Home', ask: 'Ask Family OS', family: 'Family', settings: 'Settings', memory: 'Memory', kitchen: 'Kitchen' };
@@ -167,7 +160,7 @@ function renderToday() {
   const aiText = ui.aiRundown?.key === rundownKey() ? ui.aiRundown.text : '';
   const nudges = [...clashNudges(id, t), ...nudgesFor(id, t), ...homeNudges(id, t)].sort((a, b) => (a.tone === 'now' ? 0 : 1) - (b.tone === 'now' ? 0 : 1));
   const forMe = waitingForMe().filter((r) => r.kind !== 'remind');
-  const todays = eventsFor(id, startOfDay(t), startOfDay(t) + DAY);
+  const todays = eventsFor(id, startOfDay(t), addDays(startOfDay(t), 1));
 
   return `
   <div class="today-grid">
@@ -351,7 +344,7 @@ function renderMessages() {
 }
 
 function timesText(p) {
-  const f = (m) => fmtTime(startOfDay(now()) + m * 60e3);
+  const f = (m) => fmtTime(atMinutes(now(), m));
   return (p.goodTimes || []).map(([a, b]) => `${f(a)}–${f(b)}`).join(', ') || 'Any time';
 }
 
@@ -772,6 +765,9 @@ function saveEvent(form) {
     end = addDays(start, days);
   } else {
     end = fromInputs(f.date.value, f.to.value || '10:00');
+    // Something lasting days, like a trip, keeps its length in days.
+    const nights = e.allDay ? 0 : Math.round((startOfDay(shown.end) - startOfDay(shown.start)) / DAY);
+    if (nights > 1 || (nights === 1 && shown.end - shown.start > DAY)) end = addDays(end, nights);
     // Ends before it starts: it runs past midnight.
     if (end <= start) end = addDays(end, 1);
   }
@@ -1268,7 +1264,7 @@ function onClick(ev) {
       const n = el.dataset.n;
       if (n === 'reset') s.clockOffset = 0;
       else if (n === 'morning') {
-        const target = addDays(startOfDay(now()), 1) + 7 * 3600e3;
+        const target = atMinutes(addDays(now(), 1), 7 * 60);
         s.clockOffset = target - Date.now();
       } else s.clockOffset = (s.clockOffset || 0) + +n * 3600e3;
       store.save(); tick(); render();

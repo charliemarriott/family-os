@@ -83,3 +83,11 @@ test('days with names, and two days at once', () => {
   assert.deepEqual(letter('Parents’ Evening will take place on Wednesday 27th and Thursday 28th May between 3.30pm and 7pm in the hall.').map((r) => r.slice(0, 3)),
     [['Parents’ Evening', '27/5 15:30', '27/5 19:00'], ['Parents’ Evening', '28/5 15:30', '28/5 19:00']]);
 });
+
+test('times are right on the Sunday the clocks change', () => {
+  const p = [{ id: 'mum', name: 'Mum', role: 'parent', aliases: [] }];
+  for (const [y, mo, d] of [[2027, 2, 27], [2027, 9, 30]]) {
+    const r = interpret('football tomorrow 4pm', { people: p, meId: 'mum', now: new Date(y, mo, d, 10).getTime() });
+    assert.equal(new Date(r.start).getHours(), 16);
+  }
+});

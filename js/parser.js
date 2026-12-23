@@ -21,9 +21,17 @@ export function startOfDay(ms) {
   return d.getTime();
 }
 
-function addDays(ms, n) {
+export function addDays(ms, n) {
   const d = new Date(ms);
   d.setDate(d.getDate() + n);
+  return d.getTime();
+}
+
+// A time on the clock that day. Adding minutes to midnight would be an hour out
+// on the two Sundays a year when the clocks change.
+export function atMinutes(day, minutes) {
+  const d = new Date(day);
+  d.setHours(0, minutes, 0, 0);
   return d.getTime();
 }
 
@@ -271,10 +279,10 @@ export function planFor(text, { people, meId, now }) {
   if (title.length < 3) return null;
   const about = findPeople(favour, people, meId).filter((p) => p !== 'all');
   const allDay = w.minutes === null;
-  const start = allDay ? w.date : w.date + w.minutes * 60e3;
+  const start = allDay ? w.date : atMinutes(w.date, w.minutes);
   if (!allDay && start < now) return null;
   return {
-    title, start, end: allDay ? addDays(start, 1) : w.date + (w.endMinutes !== null && w.endMinutes > w.minutes ? w.endMinutes : w.minutes + 60) * 60e3, allDay,
+    title, start, end: allDay ? addDays(start, 1) : atMinutes(w.date, w.endMinutes !== null && w.endMinutes > w.minutes ? w.endMinutes : w.minutes + 60), allDay,
     people: mine ? [meId] : [...new Set([...(/\b(me|us)\b/i.test(favour) ? [meId] : []), ...about])], them: !mine,
   };
 }
@@ -311,7 +319,7 @@ export function interpret(input, { people, meId, now }) {
         const w = extractWhen(text, now);
         if (w.date !== null || w.minutes !== null) {
           const day = w.date ?? startOfDay(now);
-          notBefore = day + (w.minutes ?? 8 * 60) * 60e3;
+          notBefore = atMinutes(day, w.minutes ?? 8 * 60);
           if (notBefore < now) notBefore = null;
         }
       }
@@ -354,15 +362,15 @@ export function interpret(input, { people, meId, now }) {
   if (day === null) {
     // Time but no day: today if it hasn't happened yet, otherwise tomorrow.
     day = startOfDay(now);
-    if (day + w.minutes * 60e3 < now) day = addDays(day, 1);
+    if (atMinutes(day, w.minutes) < now) day = addDays(day, 1);
   }
   if (rep?.repeat === 'weekday') while ([0, 6].includes(new Date(day).getDay())) day = addDays(day, 1);
   const who = findPeople(s, people, meId);
   let title = stripLeadingNames(w.rest, people, meId);
   title = capitalise(title || 'Something on');
   const allDay = w.minutes === null;
-  const start = allDay ? day : day + w.minutes * 60e3;
-  const end = allDay ? day + DAY : day + (w.endMinutes !== null && w.endMinutes > w.minutes ? w.endMinutes : w.minutes + 60) * 60e3;
+  const start = allDay ? day : atMinutes(day, w.minutes);
+  const end = allDay ? addDays(day, 1) : atMinutes(day, w.endMinutes !== null && w.endMinutes > w.minutes ? w.endMinutes : w.minutes + 60);
   const event = { type: 'event', title, people: who.length ? who : [meId], start, end, allDay };
   if (rep) {
     event.repeat = rep.repeat;
@@ -409,8 +417,8 @@ export function parseEmail(raw, { people, meId, now }) {
 
   const who = findPeople(subject + '\n' + body, people, meId);
   const allDay = minutes === null;
-  const start = allDay ? date : date + minutes * 60e3;
-  const end = allDay ? date + DAY : date + (endMinutes !== null && endMinutes > minutes ? endMinutes : minutes + 60) * 60e3;
+  const start = allDay ? date : atMinutes(date, minutes);
+  const end = allDay ? addDays(date, 1) : atMinutes(date, endMinutes !== null && endMinutes > minutes ? endMinutes : minutes + 60);
   return { type: 'event', title, people: who.length ? who : [meId], start, end, allDay };
 }
 
@@ -504,8 +512,8 @@ export function parseLetter(raw, ctx) {
 function setTime(e, w) {
   const day = startOfDay(e.start);
   e.allDay = false;
-  e.start = day + w.minutes * 60e3;
-  e.end = day + (w.endMinutes !== null && w.endMinutes > w.minutes ? w.endMinutes : w.minutes + 60) * 60e3;
+  e.start = atMinutes(day, w.minutes);
+  e.end = atMinutes(day, w.endMinutes !== null && w.endMinutes > w.minutes ? w.endMinutes : w.minutes + 60);
 }
 
 function tidyTitle(text, people, meId) {

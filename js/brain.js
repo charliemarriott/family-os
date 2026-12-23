@@ -6,7 +6,7 @@
 // simple rules, so it costs nothing.
 
 import { store, uid } from './store.js';
-import { startOfDay } from './parser.js';
+import { startOfDay, addDays, atMinutes } from './parser.js';
 import { occurrencesIn, dayKey } from './shared/recur.js';
 import { needsLift, liftFor, liftsToSort, liftsBy, freeParents, liftId, bringNote } from './shared/lifts.js';
 import { canChase, chaseGap, isYes } from './shared/chase.js';
@@ -97,11 +97,11 @@ export function nextGoodMoment(personId, after) {
   const busy = eventsFor(personId, t0 - DAY, t0 + 9 * DAY).filter((e) => !e.allDay);
 
   for (let d = 0; d < 8; d++) {
-    const dayStart = startOfDay(t0) + d * DAY;
+    const day = addDays(startOfDay(t0), d);
     const sorted = [...windows].sort((a, b) => a[0] - b[0]);
     for (const [ws, we] of sorted) {
-      let t = Math.max(t0, dayStart + ws * MIN);
-      const end = dayStart + we * MIN;
+      let t = Math.max(t0, atMinutes(day, ws));
+      const end = atMinutes(day, we);
       let guard = 0;
       while (t < end && guard++ < 50) {
         const clash = busy.find((e) => t >= e.start - 10 * MIN && t < e.end + 10 * MIN);
@@ -117,7 +117,7 @@ export function whyThisMoment(personId, at) {
   const before = eventsFor(personId, at - DAY, at + MIN)
     .filter((e) => !e.allDay && e.end <= at && at - e.end <= 45 * MIN)
     .sort((a, b) => b.end - a.end)[0];
-  if (before) return `after ${before.title.toLowerCase()}`;
+  if (before) return `after ${before.title}`;
   return 'at a time that’s usually free';
 }
 
@@ -262,7 +262,7 @@ export function findLiftEvent(text, date = null) {
   const words = (text.toLowerCase().match(/[a-z]{3,}/g) || []);
   const names = store.state.people.filter((p) => words.includes(p.name.toLowerCase()) || (p.aliases || []).some((a) => words.includes(a.toLowerCase()))).map((p) => p.id);
   const from = date === null ? now() : Math.max(date, now());
-  const list = eventsFor('all', from, date === null ? now() + 14 * DAY : date + DAY).filter((e) => e.start >= from && wantsLift(e));
+  const list = eventsFor('all', from, date === null ? now() + 14 * DAY : addDays(date, 1)).filter((e) => e.start >= from && wantsLift(e));
   const mine = list.filter((e) => e.people.some((p) => names.includes(p)));
   const about = (e) => (e.title.toLowerCase().match(/[a-z]{3,}/g) || []).some((w) => words.includes(w));
   return list.find((e) => about(e) && (!names.length || e.people.some((p) => names.includes(p))))
@@ -379,7 +379,7 @@ export function nudgesFor(personId, ref = now()) {
   // Things people asked this person to do that aren't done yet.
   for (const r of store.state.relays.filter((x) => x.to === personId && x.status === 'delivered' && x.kind === 'remind')) {
     const { lead, body } = relayForRecipient(r);
-    out.push({ id: `rem-${r.id}-${r.chases}`, icon: 'bell', title: r.self ? `Still to do: ${body.toLowerCase()}` : `Still to do: ${body.replace(/^to\s+/i, '')}`, detail: r.self ? `Added ${fmtAgo(r.created, ref)}` : `${lead.replace(' asked me to remind you', ' asked')} ${fmtAgo(r.created, ref)}`, at: r.lastNudgedAt || r.deliveredAt, tone: 'todo', relay: r.id });
+    out.push({ id: `rem-${r.id}-${r.chases}`, icon: 'bell', title: r.self ? `Still to do: ${lowerFirst(body)}` : `Still to do: ${body.replace(/^to\s+/i, '')}`, detail: r.self ? `Added ${fmtAgo(r.created, ref)}` : `${lead.replace(' asked me to remind you', ' asked')} ${fmtAgo(r.created, ref)}`, at: r.lastNudgedAt || r.deliveredAt, tone: 'todo', relay: r.id });
   }
 
   // Answers to things this person asked.
@@ -402,9 +402,11 @@ export function rundownFor(personId, ref = now()) {
   const hour = new Date(ref).getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   const day0 = startOfDay(ref);
+  const day1 = addDays(day0, 1);
+  const day2 = addDays(day0, 2);
   const lines = [];
 
-  const mine = eventsFor(personId, day0, day0 + DAY);
+  const mine = eventsFor(personId, day0, day1);
   const timed = mine.filter((e) => !e.allDay);
   const allDays = mine.filter((e) => e.allDay);
 
@@ -412,37 +414,37 @@ export function rundownFor(personId, ref = now()) {
   if (timed.length === 0) {
     lines.push('Nothing in the calendar for you today.');
   } else {
-    const list = timed.map((e) => `${e.title.toLowerCase()} at ${fmtTime(e.start)}`);
+    const list = timed.map((e) => `${e.title} at ${fmtTime(e.start)}`);
     lines.push(`You’ve got ${timed.length === 1 ? 'one thing' : timed.length + ' things'} on: ${joinList(list)}.`);
   }
 
   const { people, events, items } = store.state;
-  const lift = (e) => `${whoLabel(e)} to ${e.title.toLowerCase()} at ${fmtTime(e.start)}`;
-  const driving = liftsBy(personId, people, events, items, day0, day0 + DAY);
+  const lift = (e) => `${whoLabel(e)} to ${e.title} at ${fmtTime(e.start)}`;
+  const driving = liftsBy(personId, people, events, items, day0, day1);
   if (driving.length) lines.push(`You’re taking ${joinList(driving.map(lift))}.`);
-  const open = me?.role === 'parent' ? liftsToSort(people, events, items, ref, day0 + 2 * DAY) : [];
-  for (const [when, list] of [['today', open.filter((e) => e.start < day0 + DAY)], ['tomorrow', open.filter((e) => e.start >= day0 + DAY)]]) {
+  const open = me?.role === 'parent' ? liftsToSort(people, events, items, ref, day2) : [];
+  for (const [when, list] of [['today', open.filter((e) => e.start < day1)], ['tomorrow', open.filter((e) => e.start >= day1)]]) {
     if (list.length) lines.push(`Nobody’s down to take ${joinList(list.slice(0, 3).map(lift))} ${when}.`);
   }
-  for (const e of mine.filter(bringNote).slice(0, 2)) lines.push(`For ${e.title.toLowerCase()}: ${bringNote(e).toLowerCase()}.`);
+  for (const e of mine.filter(bringNote).slice(0, 2)) lines.push(`For ${e.title}: ${lowerFirst(bringNote(e))}.`);
 
   // What the rest of the family is up to today, briefly.
-  const others = eventsFor('all', day0, day0 + DAY)
+  const others = eventsFor('all', day0, day1)
     .filter((e) => !e.allDay && !isFor(e, personId) && !driving.some((x) => x.id === e.id && x.start === e.start))
     .slice(0, 3)
-    .map((e) => `${whoLabel(e)}: ${e.title.toLowerCase()} at ${fmtTime(e.start)}`);
+    .map((e) => `${whoLabel(e)}: ${e.title} at ${fmtTime(e.start)}`);
   if (others.length) lines.push(`Around the family: ${joinList(others)}.`);
 
   // Messages waiting for them.
   const waiting = store.state.relays.filter((r) => r.to === personId && r.status === 'delivered');
   for (const r of waiting.slice(0, 3)) {
     const { lead, body } = relayForRecipient(r);
-    lines.push(r.self ? `Don’t forget ${body.charAt(0).toLowerCase() + body.slice(1)}.` : r.kind === 'remind' ? `${lead} ${body}.` : `${lead}: ${body}`);
+    lines.push(r.self ? `Don’t forget ${lowerFirst(body)}.` : r.kind === 'remind' ? `${lead} ${body}.` : `${lead}: ${body}`);
   }
 
   // Looking ahead.
-  const tomorrow = eventsFor(personId, day0 + DAY, day0 + 2 * DAY).filter((e) => !e.allDay);
-  if (tomorrow.length) lines.push(`Tomorrow: ${joinList(tomorrow.map((e) => `${e.title.toLowerCase()} at ${fmtTime(e.start)}`))}.`);
+  const tomorrow = eventsFor(personId, day1, day2).filter((e) => !e.allDay);
+  if (tomorrow.length) lines.push(`Tomorrow: ${joinList(tomorrow.map((e) => `${e.title} at ${fmtTime(e.start)}`))}.`);
 
   return { greeting: `${greeting}, ${me?.name ?? 'there'}.`, date: fmtDate(ref), lines };
 }
@@ -451,6 +453,8 @@ function joinList(items) {
   if (items.length <= 1) return items.join('');
   return items.slice(0, -1).join(', ') + ' and ' + items[items.length - 1];
 }
+
+const lowerFirst = (s) => (/^[A-Z][a-z]/.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s);
 
 function capitalise(s) {
   return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;

@@ -9,7 +9,7 @@
 // take actions: add to the calendar, pass on messages, remember things.
 
 import { store, uid } from './store.js';
-import { interpret, planFor, extractWhen, startOfDay, personByWord } from './parser.js';
+import { interpret, planFor, extractWhen, startOfDay, addDays, personByWord } from './parser.js';
 import { now, fmtTime, fmtDay, eventsFor, whoLabel, nameOf, createRelay, relayForSender, liftOf, wantsLift, setLift } from './brain.js';
 import { tryLift, liftAction } from './lifts.js';
 import { REPEATS } from './shared/recur.js';
@@ -76,7 +76,7 @@ export function buildContext(personId = store.state.meId) {
   for (const p of s.people) lines.push(`- id "${p.id}": ${p.name}, ${p.role}${p.birthday ? `, birthday ${p.birthday}` : ''}${p.note ? `. ${p.note}` : ''}`);
 
   lines.push('\nCalendar (yesterday to 3 weeks ahead):');
-  const evs = eventsFor('all', startOfDay(t) - DAY, startOfDay(t) + 21 * DAY);
+  const evs = eventsFor('all', addDays(startOfDay(t), -1), addDays(startOfDay(t), 21));
   if (!evs.length) lines.push('- (empty)');
   for (const e of evs) {
     const when = e.allDay ? `${dayLabel(e.start)} all day` : `${dayLabel(e.start)} ${localStamp(e.start).slice(11)}-${localStamp(e.end).slice(11)}`;
@@ -189,7 +189,7 @@ export function applyActions(actions, source = 'ai') {
         if (!start || !a.title) continue;
         const allDay = !!a.allDay || !/\d{1,2}:\d{2}/.test(a.start);
         let end = parseStamp(a.end);
-        if (allDay) end = startOfDay(start) + DAY;
+        if (allDay) end = addDays(startOfDay(start), 1);
         if (!end || end <= start) end = start + 3600e3;
         const ev = { id: uid(), title: String(a.title).slice(0, 120), people: validPeople(a.people), start: allDay ? startOfDay(start) : start, end, allDay, location: String(a.location || '').slice(0, 120), source, createdBy: s.meId, repeat: REPEATS[a.repeat] ? a.repeat : null, repeatUntil: null, skips: [] };
         s.events.push(ev);
@@ -220,7 +220,7 @@ export function applyActions(actions, source = 'ai') {
         done.push(`${relayForSender(made[0])}${made.length > 1 ? ` (and ${made.length - 1} more)` : ''}, at their next good moment`);
       } else if (a.type === 'lift') {
         const day = parseStamp(a.date);
-        const e = eventsFor('all', day ? startOfDay(day) : t0, day ? startOfDay(day) + DAY : t0 + 21 * DAY).find((x) => x.id === a.id);
+        const e = eventsFor('all', day ? startOfDay(day) : t0, day ? addDays(startOfDay(day), 1) : t0 + 21 * DAY).find((x) => x.id === a.id);
         if (!e || (a.by !== 'none' && !store.person(a.by))) continue;
         setLift(e, a.by);
         done.push(a.by === 'none' ? `${e.title}: no lift needed` : `${nameOf(a.by)} is taking ${whoLabel(e)} to ${e.title}`);
@@ -280,13 +280,13 @@ function demoAnswer(text) {
   // Household questions.
   if (/\b(dinner|tea tonight|for tea|eating tonight|meal plan)\b/.test(lower)) {
     const tmr = /\btomorrow\b/.test(lower);
-    const day = startOfDay(t) + (tmr ? DAY : 0);
+    const day = addDays(startOfDay(t), tmr ? 1 : 0);
     const m = mealOn(day);
     if (/\b(week|plan)\b/.test(lower)) {
-      const list = Array.from({ length: 7 }, (_, i) => [startOfDay(t) + i * DAY]).map(([d]) => [d, mealOn(d)]).filter(([, x]) => x);
-      return { reply: list.length ? `This week: ${list.map(([d, x]) => `${fmtDay(d)} ${x.title.toLowerCase()}`).join(', ')}.` : 'Nothing’s planned yet. Try “dinner Friday fish and chips”.', actions: [] };
+      const list = Array.from({ length: 7 }, (_, i) => addDays(startOfDay(t), i)).map((d) => [d, mealOn(d)]).filter(([, x]) => x);
+      return { reply: list.length ? `This week: ${list.map(([d, x]) => `${fmtDay(d)} ${x.title}`).join(', ')}.` : 'Nothing’s planned yet. Try “dinner Friday fish and chips”.', actions: [] };
     }
-    return { reply: m ? `${tmr ? 'Tomorrow' : 'Tonight'} it’s ${m.title.toLowerCase()}.` : `Nothing planned for ${tmr ? 'tomorrow' : 'tonight'} yet. Say “dinner ${tmr ? 'tomorrow' : 'tonight'} is…” and I’ll add it.`, actions: [] };
+    return { reply: m ? `${tmr ? 'Tomorrow' : 'Tonight'}: ${m.title}.` : `Nothing planned for ${tmr ? 'tomorrow' : 'tonight'} yet. Say “dinner ${tmr ? 'tomorrow' : 'tonight'} is…” and I’ll add it.`, actions: [] };
   }
   if (/\b(shopping|what do we need|need from the shop|the list)\b/.test(lower)) {
     const list = s.items.filter((x) => x.kind === 'shop' && !x.done);
@@ -305,7 +305,7 @@ function demoAnswer(text) {
     const named = all.filter((e) => e.people.some((p) => new RegExp(`\\b${nameOf(p).toLowerCase()}\\b`).test(lower)) || (e.title.toLowerCase().match(/[a-z]{4,}/g) || []).some((w) => lower.includes(w)));
     const list = (named.length ? named : all).slice(0, 4);
     if (!list.length) return { reply: 'Nobody needs a lift in the next week.', actions: [] };
-    return { reply: list.map((e) => `${whoLabel(e)} to ${e.title.toLowerCase()}, ${fmtDay(e.start)} at ${fmtTime(e.start)}: ${liftOf(e) ? nameOf(liftOf(e)) : 'nobody yet'}.`).join(' '), actions: [] };
+    return { reply: list.map((e) => `${whoLabel(e)} to ${e.title}, ${fmtDay(e.start)} at ${fmtTime(e.start)}: ${liftOf(e) ? nameOf(liftOf(e)) : 'nobody yet'}.`).join(' '), actions: [] };
   }
   if (question) {
     const who = s.people.find((p) => new RegExp(`\\b${p.name.toLowerCase()}\\b`).test(lower))
@@ -324,13 +324,13 @@ function demoAnswer(text) {
 
     // "what's on tomorrow?", "is Harry busy Thursday?"
     const w = extractWhen(text, t);
-    let from = startOfDay(t); let to = from + DAY; let span = 'today';
-    if (w.date !== null) { from = w.date; to = from + DAY; span = fmtDay(from).toLowerCase() === 'tomorrow' ? 'tomorrow' : `on ${fmtDay(from)}`; }
-    if (/\bthis week\b/.test(lower)) { from = startOfDay(t); to = from + 7 * DAY; span = 'over the next week'; }
-    if (/\bweekend\b/.test(lower)) { const wd = new Date(t).getDay(); from = startOfDay(t) + ((6 - wd + 7) % 7) * DAY; to = from + 2 * DAY; span = 'at the weekend'; }
+    let from = startOfDay(t); let to = addDays(from, 1); let span = 'today';
+    if (w.date !== null) { from = w.date; to = addDays(from, 1); span = fmtDay(from).toLowerCase() === 'tomorrow' ? 'tomorrow' : `on ${fmtDay(from)}`; }
+    if (/\bthis week\b/.test(lower)) { from = startOfDay(t); to = addDays(from, 7); span = 'over the next week'; }
+    if (/\bweekend\b/.test(lower)) { const wd = new Date(t).getDay(); from = addDays(startOfDay(t), (6 - wd + 7) % 7); to = addDays(from, 2); span = 'at the weekend'; }
     const list = eventsFor(pid, from, to);
     if (!list.length) return { reply: `Nothing in the calendar for ${label} ${span}.`, actions: [] };
-    const items = list.map((e) => `${e.title}${pid === 'all' ? ` (${whoLabel(e)})` : ''} ${e.allDay ? 'all day' : `at ${fmtTime(e.start)}`}${to - from > DAY ? ` ${fmtDay(e.start)}` : ''}`);
+    const items = list.map((e) => `${e.title}${pid === 'all' ? ` (${whoLabel(e)})` : ''} ${e.allDay ? 'all day' : `at ${fmtTime(e.start)}`}${to - from > 1.5 * DAY ? ` ${fmtDay(e.start)}` : ''}`);
     const whoHas = label === 'you' ? 'you’ve got' : `${label} has`;
     return { reply: `${capital(span)}, ${whoHas} ${items.length === 1 ? 'one thing' : `${items.length} things`}: ${items.join('; ')}.`, actions: [] };
   }

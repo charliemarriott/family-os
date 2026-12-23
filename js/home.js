@@ -8,7 +8,7 @@
 //   countdown { title, date (ms) }
 
 import { store, uid } from './store.js';
-import { startOfDay } from './parser.js';
+import { startOfDay, addDays } from './parser.js';
 import { now, fmtTime, nameOf, eventsFor, whoLabel } from './brain.js';
 import { buildIcs, readRule } from './shared/ics.js';
 import { aisleFor } from './shared/aisles.js';
@@ -25,7 +25,6 @@ export function initHome({ render }) {
 const pad = (n) => String(n).padStart(2, '0');
 export const ymd = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 const fromYmd = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d).getTime(); };
-const addDays = (ms, n) => { const d = new Date(ms); d.setDate(d.getDate() + n); return d.getTime(); };
 export function mondayOf(ms) {
   const d = new Date(startOfDay(ms));
   d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
@@ -318,7 +317,7 @@ export function homeRundownLines(personId, ref = now()) {
   const wl = weatherLine();
   if (wl) lines.push(wl);
   const meal = mealOn(ref);
-  if (meal) lines.push(`Dinner tonight is ${meal.title.toLowerCase()}.`);
+  if (meal) lines.push(`Dinner tonight: ${meal.title}.`);
   const mine = items('chore').filter((x) => x.who === personId && !choreDone(x, ref));
   if (mine.length) lines.push(`Your jobs: ${mine.map((x) => x.title.toLowerCase()).join(', ')}.`);
   const soon = countdowns(ref).filter((c) => c.days > 0 && c.days <= 14)[0];
@@ -488,8 +487,8 @@ export function renderKitchen() {
   const s = store.state;
   const t = now();
   const d0 = startOfDay(t);
-  const todays = eventsFor('all', d0, d0 + DAY);
-  const tomorrow = eventsFor('all', d0 + DAY, d0 + 2 * DAY);
+  const todays = eventsFor('all', d0, addDays(d0, 1));
+  const tomorrow = eventsFor('all', addDays(d0, 1), addDays(d0, 2));
   const meal = mealOn(t);
   const shop = items('shop').filter((x) => !x.done);
   const chores = items('chore').filter((c) => !choreDone(c, t) && c.every === 'day');
@@ -584,7 +583,7 @@ export function parseIcs(text) {
     const repeat = rrule ? readRule(rrule, s.ms) : null;
     out.push({
       title: unesc(sum.value).slice(0, 120), start: s.ms, allDay: s.allDay,
-      end: e?.ms > s.ms ? e.ms : s.ms + (s.allDay ? DAY : 3600e3), location: loc ? unesc(loc.value) : '',
+      end: e?.ms > s.ms ? e.ms : (s.allDay ? addDays(s.ms, 1) : s.ms + 3600e3), location: loc ? unesc(loc.value) : '',
       repeat, repeatUntil: repeat && until ? parseIcsDate(until, until.length === 8 ? 'VALUE=DATE' : '').ms : null,
       skips: [...body.matchAll(/^EXDATE[^:\n]*:(.*)$/gm)].flatMap((m) => m[1].trim().split(',')).map((v) => parseIcsDate(v, '')?.ms).filter(Boolean).map(ymd),
       // Repeats in a pattern we can't show, so only the first one comes in.
