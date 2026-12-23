@@ -185,7 +185,7 @@ test('deleted things can be brought back, by the right people', options, async (
 
 test('a recovery code works once, and only for its owner', options, async () => {
   assert.equal((await jo.call('recovery')).on, false);
-  const { code: rec } = await jo.call('recovery/new', {});
+  const { code: rec } = await jo.call('recovery/new', { password: 'password1' });
   assert.equal((await jo.call('recovery')).on, true);
   const go = (email, c, password = 'password9') => stranger.call('recover', { email, code: c, password });
   assert.equal((await go('sam@example.com', rec)).status, 403);
@@ -364,6 +364,79 @@ test('someone’s own assistant (Muse) can use Family OS as them', options, asyn
   await assert.rejects(muse.use('whats_on'));
 });
 
+test('nobody can answer a message for someone else, or change what they were asked', options, async () => {
+  const action = { type: 'event', title: 'Cinema', start: 1, end: 2, people: ['sam'] };
+  await sam.sync({ relays: [add('f1', relay('sam', 'jo', { status: 'done', reply: 'Yes', action, self: true })), add('f2', relay('sam', 'jo', { status: 'delivered' }))] });
+  const get = async (id) => (await jo.load()).tables.relays.find((r) => r.id === id);
+  assert.deepEqual([(await get('f1')).status, (await get('f1')).reply, (await get('f1')).self], ['delivered', null, false]);
+  await sam.sync({ relays: [{ op: 'update', id: 'f2', was: 'delivered', patch: { status: 'done', reply: 'Yes' } }, { op: 'update', id: 'f2', patch: { reply: 'Yes' } }] });
+  assert.deepEqual([(await get('f2')).status, (await get('f2')).reply], ['delivered', null]);
+  await jo.sync({ relays: [{ op: 'update', id: 'f2', was: 'delivered', patch: { status: 'done', reply: 'No', text: 'something else' } }] });
+  assert.deepEqual([(await get('f2')).status, (await get('f2')).reply, (await get('f2')).text], ['done', 'No', 'about tea']);
+  await sam.sync({ relays: [{ op: 'update', id: 'f2', patch: { reply: 'Yes' } }] });
+  assert.equal((await get('f2')).reply, 'No');
+  assert.equal((await sam.sync({ relays: [add('f3', relay('sam', 'jo', { action: { type: 'event', title: 'x', start: 'soon' } }))] })).refused, 1);
+  await sam.sync({ relays: [add('f4', relay('sam', 'sam', { self: true, status: 'done', replied_at: new Date().toISOString() }))] }); // a to-do of your own can arrive done
+  assert.equal((await sam.load()).tables.relays.find((r) => r.id === 'f4').status, 'done');
+  await sam.sync({ relays: ['f1', 'f2', 'f4'].map((id) => ({ op: 'remove', id })) });
+});
+
+test('someone with the code sees nothing until they say who they are, and can be shut out', options, async () => {
+  const eve = new Phone();
+  await eve.call('signup', { email: 'eve@example.com', password: 'password1', name: 'Eve', code });
+  await eve.call('family/join', { code });
+  const d = await eve.load();
+  assert.ok(d.tables.people.length); assert.equal(d.personId, null);
+  for (const t of ['events', 'items', 'memories', 'relays']) assert.deepEqual(d.tables[t], []);
+  for (const path of ['calendar-link', 'trash', 'feeds']) assert.equal((await eve.call(path)).status, 403);
+  assert.equal((await eve.call('calendar-link', { on: true })).status, 403);
+
+  await eve.call('family/claim', { person: person('eve') });
+  await jo.sync({ relays: [add('to-eve', relay('jo', 'eve', { status: 'delivered', text: 'only for eve' }))] });
+  assert.equal((await eve.load()).tables.relays.length, 1);
+  assert.equal((await sam.call('family/claim', { personId: 'eve' })).status, 409);
+  const { url } = await jo.call('calendar-link', { on: true });
+  assert.equal((await sam.call('family/remove', { personId: 'eve' })).status, 403);
+  assert.equal((await jo.call('family/remove', { personId: 'jo' })).status, 400);
+  const old = code;
+  code = (await jo.call('family/remove', { personId: 'eve' })).code;
+  assert.notEqual(code, old);
+  assert.equal((await eve.load()).family, null);
+  assert.equal((await eve.call('family/join', { code: old })).status, 404);
+  assert.equal((await fetch(url)).status, 404);
+  // Whoever signs up as Eve next doesn't find the first one's messages.
+  assert.equal((await db.query("select 1 from relays where to_person = 'eve'")).length, 0);
+  await eve.call('account/delete', {});
+  await jo.sync({ people: [{ op: 'remove', id: 'eve' }] });
+});
+
+test('a new password cuts off lost phones, assistants and copied keys', options, async () => {
+  const [{ user_id: samId }] = await db.query("select user_id from people where id = 'sam'");
+  const plant = async () => {
+    await db.query("insert into push_subscriptions (endpoint, user_id, p256dh, auth) values ('https://web.push.apple.com/lost', $1, 'a', 'a')", [samId]);
+    await sam.call('assistant/new', {});
+  };
+  const left = async () => (await db.query('select user_id from push_subscriptions where user_id = $1 union all select user_id from assistant_keys where user_id = $1', [samId])).length;
+  assert.equal((await sam.call('recovery/new', {})).status, 403);
+  assert.equal((await sam.call('recovery/new', { password: 'wrong-one' })).status, 403);
+  await plant(); assert.equal(await left(), 2);
+  assert.equal((await sam.call('auth/change-password', { currentPassword: 'wrong-one', newPassword: 'password3' })).code, 'INVALID_PASSWORD');
+  assert.equal(await left(), 2);
+  assert.equal((await sam.call('auth/change-password', { currentPassword: 'password2', newPassword: 'password3', revokeOtherSessions: true })).status, 200);
+  assert.equal(await left(), 0);
+  await plant();
+  const { code: rec } = await sam.call('recovery/new', { password: 'password3' });
+  assert.equal((await stranger.call('recover', { email: 'sam@example.com', code: rec, password: 'password4' })).status, 200);
+  assert.equal(await left(), 0);
+  assert.equal((await sam.call('auth/sign-in/email', { email: 'sam@example.com', password: 'password4' })).status, 200);
+  await plant(); await sam.call('recovery/new', { password: 'password4' });
+  const { password } = await jo.call('family/reset', { personId: 'sam' });
+  assert.equal(await left(), 0);
+  assert.equal((await db.query('select 1 from recovery where user_id = $1', [samId])).length, 0);
+  await sam.call('auth/sign-in/email', { email: 'sam@example.com', password });
+  await sam.load();
+});
+
 test('the calendar link', options, async () => {
   const { url } = await jo.call('calendar-link', { on: true });
   const res = await fetch(url); const ics = await res.text();
@@ -399,6 +472,12 @@ test('guessing passwords is slowed down', options, async () => {
   const codes = [];
   for (let i = 0; i < 12; i++) codes.push((await stranger.call('auth/sign-in/email', { email: 'jo@example.com', password: `guess-${i}` }, { headers: { 'X-Real-IP': '203.0.113.9' } })).status);
   assert.ok(codes.includes(429), codes.join());
+});
+
+test('guessing recovery codes is slowed down', options, async () => {
+  const codes = [];
+  for (let i = 0; i < 12; i++) codes.push((await stranger.call('recover', { email: 'jo@example.com', code: 'AAAAA-AAAAA-AAAAA-AAAAA', password: 'password1' }, { headers: { 'X-Real-IP': '203.0.113.10' } })).status);
+  assert.deepEqual([codes[0], codes.at(-1)], [403, 429]);
 });
 
 test('when the owner leaves someone takes over, and the last one out clears up', options, async () => {

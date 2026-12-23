@@ -9,6 +9,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { createMcpHandler, McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { query } from './db.js';
+import { limit } from './limit.js';
 import { Refused, loadFamily, membership, saveChanges } from './family.js';
 import { wall, fromWall, dayStart, dayKey, occurrencesIn, REPEATS } from '../js/shared/recur.js';
 import { clashes, clashText } from '../js/shared/clash.js';
@@ -388,6 +389,7 @@ function build({ me, canChange }, changed) {
   }, async (args) => {
     const say = (x, isError = false) => ({ content: [{ type: 'text', text: typeof x === 'string' ? x : JSON.stringify(x) }], ...(isError ? { isError } : {}) });
     try {
+      await limit('assistant', me.userId, 120, 5); // in case it gets stuck in a loop
       const out = await tool.run(await open(me), args);
       if (readOnly) return say(out);
       if (out.changes && Object.values(out.changes).some((list) => list.length)) {

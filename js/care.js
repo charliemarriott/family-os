@@ -114,10 +114,22 @@ async function trashSheet() {
 }
 
 // ---------- Recovery code ----------
-async function recoverySheet() {
-  if (recovery && !confirm('Make a new recovery code? The old one stops working.')) return;
+function recoverySheet() {
+  if (store.state.user?.provider !== 'email') {
+    if (!recovery || confirm('Make a new recovery code? The old one stops working.')) makeRecovery();
+    return;
+  }
+  openSheet(`<h2>${recovery ? 'Make a new recovery code' : 'Get a recovery code'}</h2>
+    <p class="sub">${recovery ? 'The old one stops working. ' : ''}Type your password first, so nobody else can make one on your phone.</p>
+    <form data-form="recovery">
+      <div class="field"><label for="rcPass">Your password</label><input id="rcPass" name="password" type="password" autocomplete="current-password" required></div>
+      <div class="row end"><button type="button" class="btn ghost" data-action="close">Cancel</button><button class="btn primary" type="submit">Get the code</button></div>
+    </form>`);
+}
+
+async function makeRecovery(password) {
   try {
-    const code = await store.backend.newRecovery();
+    const code = await store.backend.newRecovery(password);
     recovery = true;
     rerender();
     openSheet(`<h2>Your recovery code</h2>
@@ -180,6 +192,7 @@ export function careClick(action, el, id) {
 }
 
 export function careSubmit(form, kind) {
+  if (kind === 'recovery') { makeRecovery(form.password.value); return true; }
   if (kind !== 'feed') return false;
   const people = [...form.querySelectorAll('[name=who]:checked')].map((x) => x.value);
   const button = form.querySelector('[type=submit]');

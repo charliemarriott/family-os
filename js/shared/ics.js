@@ -5,7 +5,7 @@ import { wall, dayKey } from './recur.js';
 
 const TZ = 'Europe/London';
 const pad = (n) => String(n).padStart(2, '0');
-const text = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/([,;])/g, '\\$1');
+const text = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/\r\n?|\n/g, '\\n').replace(/[\0-\x08\x0b-\x1f\x7f]/g, '').replace(/([,;])/g, '\\$1');
 const utc = (ms) => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
 const date = (ms, tz) => dayKey(ms, tz).replace(/-/g, '');
 const local = (ms) => { const w = wall(ms, TZ); return `${w.y}${pad(w.mo + 1)}${pad(w.d)}T${pad(w.h)}${pad(w.mi)}00`; };

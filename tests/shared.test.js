@@ -221,3 +221,14 @@ test('notifications only go to real notification services', () => {
   assert.ok(allowedEndpoint('https://fcm.googleapis.com/fcm/send/x'));
   for (const bad of ['http://web.push.apple.com/x', 'https://evil.com/push.apple.com', 'https://notpush.apple.com.evil.com/', 'https://169.254.169.254/', 'https://web.push.apple.com:8080/x', 'nope']) assert.equal(allowedEndpoint(bad), false, bad);
 });
+
+test('a calendar file can’t be broken by what someone typed, or tie up the server', async () => {
+  const { buildIcs } = await import('../js/shared/ics.js');
+  const ics = buildIcs({ name: 'x', events: [{ id: 'a', title: 'Tea\rEND:VEVENT\r\nX', start: 0, end: 36e5, people: ['all'] }], who: () => '', tz: 'Europe/London' });
+  assert.match(ics, /SUMMARY:Tea\\nEND:VEVENT\\nX\r\n/);
+  const { readCalendar } = await import('../server/feeds.js');
+  const t = Date.now();
+  const busy = Array.from({ length: 400 }, (_, i) => `BEGIN:VEVENT\r\nUID:${i}\r\nDTSTART:20300101T000000Z\r\nRRULE:FREQ=SECONDLY\r\nEND:VEVENT\r\n`).join('');
+  assert.throws(() => readCalendar(`BEGIN:VCALENDAR\r\n${busy}END:VCALENDAR`, Date.UTC(2030, 0, 1), Date.UTC(2030, 6, 1)), /too many/);
+  assert.ok(Date.now() - t < 12000);
+});

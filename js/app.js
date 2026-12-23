@@ -521,7 +521,7 @@ function renderSettings() {
           ${mode === 'server' ? '<button class="btn sm ghost" type="button" data-action="remove-server-key">Switch AI off</button>' : ''}
         </form>` : ''}
       ${!backend.isDemo && !isOwner() && mode !== 'server' ? `<p>${esc(s.people.find((x) => x.userId === s.family.createdBy)?.name || 'Whoever set up the family')} can switch on real AI from their Settings.</p>` : ''}
-      <p class="hint">When AI is on, what you ask is sent to OpenRouter and the free model it picks, along with your family’s calendar, lists and memories (including your private ones). Free models may keep or learn from what they’re sent.</p>
+      <p class="hint">When AI is on, what you ask is sent to OpenRouter and the free model it picks, along with your family’s calendar, lists, your messages and shared memories. Your private memories are never sent. Free models may keep or learn from what they’re sent.</p>
       ${backend.isDemo ? `
         <p>To try real AI now, paste an <b>OpenRouter key</b>. It’s saved on this device only and sent only to OpenRouter. Family OS only uses <b>free models</b>, so this costs nothing. See the setup guide for how to get one.</p>
         <form data-form="key" class="row">
@@ -1211,7 +1211,12 @@ function onClick(ev) {
     case 'remove-time': el.parentElement.remove(); break;
     case 'delete-person': {
       if (id === store.state.myPersonId) { toast('That’s you', 'To leave the family, use Settings.'); break; }
-      if (store.person(id)?.userId) { toast(`${nameOf(id)} has an account`, 'They need to leave the family themselves first.'); break; }
+      if (store.person(id)?.userId) {
+        if (isDemo() || !isOwner()) { toast(`${nameOf(id)} has an account`, 'They can leave in Settings, or whoever set up the family can remove them.'); break; }
+        if (!confirm(`Shut ${nameOf(id)} out of Family OS? They can’t see anything here any more. Their messages, private memories and linked calendars are deleted for good. The invite code changes, and the calendar link is switched off.`)) break;
+        backend.removeAccount(id).then(() => { forceCloseSheet(); render(); toast(`${nameOf(id)} can’t get in any more`, 'To take their name off the list too, tap Remove again.'); }).catch((e) => toast('That didn’t work', e.message));
+        break;
+      }
       if (!confirm(`Remove ${nameOf(id)} from Family OS? Messages to and from them will go too.`)) break;
       snapshot();
       store.state.people = store.state.people.filter((p) => p.id !== id);
@@ -1521,7 +1526,7 @@ async function boot() {
     if (!isDemo()) {
       ui.net = { online: !loaded.offline, pending: false };
       checkServerAI().then((on) => { if (on) render(); });
-      if (canPush()) backend.pushOn().then((on) => { ui.push = on ? 'on' : 'off'; if (ui.tab === 'settings') render(); }).catch(() => { ui.push = 'off'; });
+      if (canPush()) backend.renewPush().then((on) => { ui.push = on ? 'on' : 'off'; if (ui.tab === 'settings') render(); }).catch(() => { ui.push = 'off'; });
     }
     backend.onStatus?.((net) => {
       const changed = net.online !== ui.net.online || (net.pending !== ui.net.pending && (!net.online || ui.tab === 'settings'));

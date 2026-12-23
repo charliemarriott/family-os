@@ -20,6 +20,11 @@ const day = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
 const json = (max) => (v) => v !== null && typeof v === 'object' && JSON.stringify(v).length <= max;
 const goodTimes = (v) => Array.isArray(v) && v.length <= 20 && v.every((w) => Array.isArray(w) && w.length === 2 && w.every((n) => Number.isInteger(n) && n >= 0 && n <= 1440));
 
+// What saying yes to a message does. Other phones and assistants act on this, so check its shape.
+const moment = (v) => Number.isFinite(v) && Math.abs(v) < 2e14;
+const plan = (v) => json(4000)(v) && oneOf('lift', 'event')(v.type) && moment(v.start) && (v.end == null || moment(v.end))
+  && (v.title == null || typeof v.title === 'string') && (v.event == null || id(v.event)) && (v.people == null || (Array.isArray(v.people) && v.people.every(id)));
+
 const TABLES = {
   people: {
     name: text(40), role: oneOf('parent', 'child'), colour: (v) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v),
@@ -35,7 +40,7 @@ const TABLES = {
     from_person: id, to_person: id, kind: oneOf('ask', 'remind', 'tell'), text: text(2000), created_at: time, not_before: maybe(time),
     deliver_at: maybe(time), delivered_at: maybe(time), status: oneOf('queued', 'delivered', 'done'), reply: maybe(text(2000)), replied_at: maybe(time),
     chases: (v) => Number.isInteger(v) && v >= 0 && v < 10000, last_nudged_at: maybe(time), urgent: bool, self: bool,
-    action: maybe(json(4000)),
+    action: maybe(plan),
   },
   memories: { about: id, text: text(2000), private: bool, owner_person: maybe(id), source: text(20), created_at: time },
   items: { kind: oneOf('shop', 'meal', 'chore', 'countdown', 'lift'), data: json(20000) },
@@ -45,6 +50,9 @@ const JSONB = new Set(['good_times', 'data', 'action']);
 // Added later, so a phone still on an older version of the app won't send them.
 const OPTIONAL = new Set(['independent', 'action']);
 // Set once, when the row is made.
+// In a message to someone else, these belong to whoever got it, and these to whoever wrote it.
+const ANSWER = ['reply', 'replied_at'];
+const WORDING = ['kind', 'text', 'not_before', 'urgent'];
 const FIXED = { relays: ['from_person', 'to_person', 'created_at', 'self', 'action'], memories: ['owner_person', 'created_at', 'private'] };
 
 const value = (k, v) => (JSONB.has(k) && v !== null ? JSON.stringify(v) : v);
@@ -122,6 +130,9 @@ export function claimPerson(me, { personId, person }) {
   if (!me.familyId) throw new Refused('Join a family first.');
   return transaction(async (c) => {
     await lock(c, me.familyId);
+    // Swapping would show you messages meant for the other person.
+    const { rows: [already] } = await c.query('select id from people where family_id = $1 and user_id = $2', [me.familyId, me.userId]);
+    if (already && already.id !== (person ? person.id : personId)) throw new Refused('You’ve already said who you are. To change it, leave the family and join again.', 409);
     if (person) {
       if (!id(person.id) || person.id === 'all') throw new Refused('That name won’t work.');
       if (!await insert(c, 'people', me.familyId, person.id, clean('people', person))) throw new Refused('Someone with that name was just added. Pick them from the list.');
@@ -143,6 +154,8 @@ export async function leaveFamily(me, { deleteAccount = false } = {}) {
       await c.query('update people set user_id = null where family_id = $1 and user_id = $2', [me.familyId, me.userId]);
       await c.query('delete from memories where family_id = $1 and private and owner_user = $2', [me.familyId, me.userId]);
       await c.query('delete from trash where family_id = $1 and owner_user = $2', [me.familyId, me.userId]);
+      // Someone else could sign up as this person later, and mustn't find their messages.
+      if (me.personId) await c.query('delete from relays where family_id = $1 and $2 in (from_person, to_person)', [me.familyId, me.personId]);
       // Calendars they linked go with them.
       await c.query(`delete from events where family_id = $1 and source in (select 'feed:' || id from feeds where family_id = $1 and added_by = $2)`, [me.familyId, me.userId]);
       await c.query('delete from feeds where family_id = $1 and added_by = $2', [me.familyId, me.userId]);
@@ -168,6 +181,20 @@ export async function newInvite(me) {
   const code = inviteCode();
   await query('update families set invite_code = $2, rev = rev + 1 where id = $1', [me.familyId, code]);
   return code;
+}
+
+// Takes away someone's way in, for a stranger who got the code or someone who
+// shouldn't be here any more. They stay in the list, without an account. The
+// code and the calendar link change too, because they knew both.
+export async function removeAccount(me, personId) {
+  if (!me.isOwner) throw new Refused('Only the person who set up the family can do this.', 403);
+  const [them] = await query('select user_id from people where family_id = $1 and id = $2 and user_id is not null', [me.familyId, String(personId)]);
+  if (!them) throw new Refused('They don’t have an account here.', 404);
+  if (them.user_id === me.userId) throw new Refused('To leave the family yourself, use Settings.');
+  await leaveFamily({ userId: them.user_id, familyId: me.familyId, personId: String(personId) });
+  await query('update profiles set family_id = null where family_id = $1 and person_id is null', [me.familyId]); // anyone who used the code and went no further
+  await calendarLink(me, false);
+  return newInvite(me);
 }
 
 export async function calendarLink(me, on) {
@@ -210,10 +237,24 @@ async function apply(c, me, table, change) {
     if (table === 'events' && cols.source?.startsWith('feed:')) throw new Refused('Linked calendars are added by the server.');
     if (change.id === 'all') throw new Refused('bad id');
     if (table === 'relays' && cols.from_person !== me.personId) throw new Refused('You can only send messages as yourself.', 403);
+    // Nobody can write the other person's answer for them.
+    if (table === 'relays' && cols.to_person !== me.personId) {
+      cols.self = false; cols.reply = null; cols.replied_at = null;
+      if (cols.status === 'done') cols.status = 'delivered';
+    }
     if (table === 'memories') { cols.owner_user = me.userId; cols.owner_person = me.personId; }
     await insert(c, table, me.familyId, change.id, cols);
   } else if (change.op === 'update') {
     const cols = clean(table, change.patch, { partial: true });
+    if (table === 'relays') {
+      const { rows: [r] } = await c.query('select from_person, to_person from relays where family_id = $1 and id = $2 and $3 in (from_person, to_person)', [me.familyId, change.id, me.personId]);
+      if (!r) return;
+      if (r.to_person !== me.personId) {
+        if (cols.status === 'done') throw new Refused('Only the person asked can answer.', 403);
+        for (const k of ANSWER) delete cols[k];
+      }
+      if (r.from_person !== me.personId) for (const k of WORDING) delete cols[k];
+    }
     const keys = Object.keys(cols);
     if (!keys.length) return;
     const params = [...who, change.id, ...keys.map((k) => value(k, cols[k]))];
@@ -315,6 +356,9 @@ export async function loadFamily(me, { chat = false } = {}) {
     out.rev = String(f.rev);
     out.tables = {};
     for (const t of NAMES) {
+      // Until someone says who they are, nobody can see they've joined, so they
+      // get the list of names to pick from and nothing else.
+      if (!me.personId && t !== 'people') { out.tables[t] = []; continue; }
       const where = `${SEE[t]}${uses(SEE[t], 2)}${uses(SEE[t], 3)}`;
       const { rows } = await c.query(`select * from ${t} where ${where} order by id`, [me.familyId, me.userId, me.personId]);
       out.tables[t] = rows;
