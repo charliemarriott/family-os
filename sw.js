@@ -1,6 +1,6 @@
 // Family OS service worker: keeps a copy of the app on the phone so it opens
 // with no signal, and shows notifications. Bump VERSION when files change.
-const VERSION = 'familyos-v12';
+const VERSION = 'familyos-v13';
 const FILES = [
   './app.html', './css/app.css',
   './js/app.js', './js/brain.js', './js/parser.js', './js/store.js', './js/ui.js', './js/auth.js', './js/ai.js', './js/home.js', './js/care.js', './js/lifts.js', './js/routines.js', './js/gifts.js', './js/muse.js',
