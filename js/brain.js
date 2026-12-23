@@ -9,7 +9,7 @@ import { store, uid } from './store.js';
 import { startOfDay } from './parser.js';
 import { occurrencesIn, dayKey } from './shared/recur.js';
 import { needsLift, liftFor, liftsToSort, liftsBy, freeParents, liftId, bringNote } from './shared/lifts.js';
-import { canChase, chaseGap } from './shared/chase.js';
+import { canChase, chaseGap, isYes } from './shared/chase.js';
 
 const MIN = 60e3;
 const HOUR = 60 * MIN;
@@ -193,10 +193,6 @@ export function answer(id, reply) {
   store.save();
   return did;
 }
-
-// "Yes, but..." isn't a plain yes, so that's left for the two of them to sort out.
-export const isYes = (reply) => /^(yes|yeah|yep|yup|sure|ok|okay|of course|no problem|no worries|will do|happy to|can do|fine)\b/i.test((reply || '').trim())
-  && !/\b(but|unless|if|not|can['’]?t|cannot|won['’]?t|except|instead|late|later)\b/i.test(reply);
 
 // Does what was agreed, and says what that was.
 function carryOut(r) {

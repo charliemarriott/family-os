@@ -13,6 +13,7 @@ import { allowedEndpoint } from './webpush.js';
 import { getRev, setRev, watchPass, readPass } from './version.js';
 import { listFeeds, addFeed, removeFeed } from './feeds.js';
 import { recover, newRecoveryCode, hasRecoveryCode } from './recovery.js';
+import { serveAssistant, assistantStatus, newAssistantKey, removeAssistantKey } from './mcp.js';
 import { buildIcs } from '../js/shared/ics.js';
 
 const TZ = 'Europe/London';
@@ -125,6 +126,13 @@ const changed = async (me) => {
   return json({ ok: true });
 };
 
+// Someone's assistant changed something: tell the other phones, and book any alerts.
+async function assistantChanged(familyId) {
+  const [f] = await query('select rev from families where id = $1', [familyId]);
+  if (f) await setRev(familyId, f.rev);
+  later(tick(familyId));
+}
+
 // Needs signing in. `me` says who's asking and which family they're in.
 const PRIVATE = {
   'GET load': async (ctx) => json(await snapshot(ctx, { chat: true })),
@@ -158,6 +166,9 @@ const PRIVATE = {
   'POST trash/restore': async ({ me, req }) => { await setRev(me.familyId, await family.restore(me, await readBody(req))); return json({ ok: true }); },
   'GET recovery': async ({ me }) => json({ on: await hasRecoveryCode(me.userId) }),
   'POST recovery/new': async ({ me }) => json({ code: await newRecoveryCode(me.userId) }),
+  'GET assistant': async ({ me }) => json(await assistantStatus(me.userId)),
+  'POST assistant/new': async ({ me, req }) => json({ key: await newAssistantKey(me, await readBody(req)) }),
+  'POST assistant/remove': async ({ me }) => { await removeAssistantKey(me.userId); return json({ ok: true }); },
   'POST ai/key': async ({ me, req }) => json({ on: await aiSetKey(me, (await readBody(req)).key) }),
   'POST ai/ask': async ({ me, req }) => json(await aiAsk(me, await readBody(req))),
   'GET push': async () => json({ key: (await vapidKeys()).publicKey }),
@@ -191,6 +202,7 @@ async function route(req) {
     return id ? json({ rev: await getRev(id) }) : json({ error: 'Not allowed.' }, 403);
   }
   if (req.method === 'GET' && path === 'calendar') return calendar({ url });
+  if (path === 'mcp') return serveAssistant(req, assistantChanged); // has its own keys, not sign-ins
 
   const host = req.headers.get('x-forwarded-host') || req.headers.get('host') || url.host;
   const origin = `${process.env.VERCEL ? 'https' : 'http'}://${host}`;

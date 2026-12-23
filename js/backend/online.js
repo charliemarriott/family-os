@@ -416,6 +416,11 @@ export function createOnlineBackend({ google = false } = {}) {
     newRecovery: async () => (await call('recovery/new', {})).code,
     async recover({ email, code, password }) { await call('recover', { email, code, password }); return this.signIn({ email, password }); },
 
+    // ---------- The link for someone's own assistant ----------
+    assistant: () => call('assistant'),
+    newAssistantKey: async (canChange) => (await call('assistant/new', { canChange })).key,
+    removeAssistant: () => call('assistant/remove', {}),
+
     // ---------- Private calendar link ----------
     calendarLink: async () => (await call('calendar-link')).url,
     setCalendarLink: async (on) => (await call('calendar-link', { on })).url,

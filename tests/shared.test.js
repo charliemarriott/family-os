@@ -94,7 +94,8 @@ test('the next wake-up is exactly when something is due', () => {
   const now = at(2026, 5, 6, 9);
   const none = members.map((m) => ({ ...m, prefs: { pushRundown: false, pushWeek: false, pushTomorrow: false } }));
   assert.equal(nextWake({ people, events: [], relays: [] }, none, now), null);
-  assert.equal(nextWake({ people, events: [], relays: [] }, members, now), at(2026, 5, 7, 7));
+  assert.equal(nextWake({ people, events: [], relays: [] }, members, now), at(2026, 5, 6, 20)); // the night-before look ahead
+  assert.equal(nextWake({ people, events: [], relays: [] }, members, at(2026, 5, 6, 21)), at(2026, 5, 7, 7));
   assert.equal(nextWake({ people, events: [ev(at(2026, 5, 6, 12), 1)], relays: [] }, members, now), at(2026, 5, 6, 11));
   assert.equal(nextWake({ people, events: [], relays: [relay({ deliverAt: at(2026, 5, 6, 10, 15) })] }, none, now), at(2026, 5, 6, 10, 15));
   const chase = nextWake({ people, events: [], relays: [relay({ status: 'delivered', lastNudgedAt: at(2026, 5, 6, 8) })] }, none, now);
@@ -134,7 +135,7 @@ test('parents get the week ahead on Sunday at six', () => {
   const sunday = at(2026, 5, 10, 18);
   const e = { ...ev(at(2026, 5, 12, 16), 1), id: 'a' }; const b = { ...ev(at(2026, 5, 12, 16), 1), id: 'b', title: 'Football' };
   const { pushes } = planFamily({ people, events: [e, b], relays: [], items: [{ kind: 'meal', date: '2026-05-11' }] }, members, sunday);
-  assert.deepEqual(pushes.map((p) => [p.userId, p.key, p.body]), [['u-jo', 'week-2026-05-10', '2 things on. Tuesday: Sam has Swimming and Football at the same time. 6 dinners to plan.']]);
+  assert.deepEqual(pushes.map((p) => [p.userId, p.key, p.body]), [['u-jo', 'week-2026-05-10', '2 things on. Tuesday: Sam has Swimming and Football at the same time. 2 lifts to sort. 6 dinners to plan.']]);
   assert.equal(nextWake({ people, events: [], relays: [] }, [{ ...members[0], prefs: { pushRundown: false, pushTomorrow: false } }], at(2026, 5, 6, 9)), sunday);
 });
 

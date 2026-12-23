@@ -12,3 +12,7 @@ export function chaseGap(r) {
   // Three hours at first, then only once a day so it never becomes nagging.
   return (r.chases < 3 ? 3 : 20) * HOUR;
 }
+
+// "Yes, but..." isn't a plain yes, so that's left for the two of them to sort out.
+export const isYes = (reply) => /^(yes|yeah|yep|yup|sure|ok|okay|of course|no problem|no worries|will do|happy to|can do|fine)\b/i.test((reply || '').trim())
+  && !/\b(but|unless|if|not|can['’]?t|cannot|won['’]?t|except|instead|late|later)\b/i.test(reply);
