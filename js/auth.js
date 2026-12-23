@@ -77,6 +77,7 @@ export function showSignIn(backend, { onSignedIn, mode = 'signin' }) {
         ? '<button class="link" data-auth="to-signin" type="button">Already have an account? Sign in</button>'
         : `<button class="link" data-auth="to-signup" type="button">New here? Create an account</button>
            <button class="link" data-auth="forgot" type="button">Forgot password?</button>`}
+      ${online && isUp ? '<a class="link" href="guide.html">New to this? Read the family guide</a>' : ''}
       ${online ? '<a class="link" href="app.html?demo">Just looking? Open the demo family</a>' : ''}
     </div>
 

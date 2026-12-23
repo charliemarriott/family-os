@@ -65,7 +65,7 @@ function tick(id) {
 function installSheet() {
   const iphone = /iphone|ipad/i.test(navigator.userAgent);
   openSheet(`<h2>Put it on your Home Screen</h2>
-    ${iphone ? `<ol class="steps"><li>Open this page in <b>Safari</b>, if it isn’t already.</li><li>Tap the <b>Share</b> button (a square with an arrow).</li><li>Scroll down and tap <b>Add to Home Screen</b>, then <b>Add</b>.</li><li>Open Family OS from its new icon and <b>sign in again</b>. iPhones keep the two separate, so it asks once more.</li><li>Tap <b>Turn on</b> next to notifications.</li></ol>`
+    ${iphone ? `<ol class="steps"><li>Open this page in <b>Safari</b>, if it isn’t already.</li><li>Tap the <b>Share</b> button (a square with an arrow). Can’t see it? Tap the <b>three dots</b> by the address bar first.</li><li>Scroll down and tap <b>Add to Home Screen</b>. Leave <b>Open as Web App</b> on if you see it, then tap <b>Add</b>.</li><li>Open Family OS from its new icon and <b>sign in again</b>. iPhones keep the two separate, so it asks once more.</li><li>Tap <b>Turn on</b> next to notifications.</li></ol>`
     : '<ol class="steps"><li>Open this page in <b>Chrome</b>.</li><li>Tap the <b>three dots</b>, top right.</li><li>Tap <b>Add to Home screen</b>, then <b>Install</b>.</li></ol>'}
     <div class="row end"><button class="btn primary" data-action="close">Got it</button></div>`);
 }
