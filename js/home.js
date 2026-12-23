@@ -11,7 +11,7 @@ import { store, uid } from './store.js';
 import { startOfDay } from './parser.js';
 import { now, fmtTime, nameOf, eventsFor, whoLabel } from './brain.js';
 import { buildIcs, readRule } from './shared/ics.js';
-import { aisleFor } from './shared/aisles.js';
+import { AISLES, aisleFor } from './shared/aisles.js';
 import { $, esc, I, avatar, openSheet, forceCloseSheet, toast, markUndo } from './ui.js';
 
 const DAY = 864e5;
