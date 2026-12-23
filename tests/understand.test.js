@@ -519,3 +519,14 @@ for (const [name, raw, want] of LETTERS) test(`letter: ${name}`, () => assert.de
 test('shopping goes in the right aisle', () => {
   for (const [thing, aisle] of [['Eggs', 'Fridge'], ['Loo roll', 'Household'], ['Fish fingers', 'Frozen'], ['Ice cream', 'Frozen'], ['Bananas', 'Fruit & veg'], ['Strawberries', 'Fruit & veg'], ['Yoghurts', 'Fridge'], ['Nappies', 'Household'], ['Bread rolls', 'Bakery'], ['Stamps', 'Other']]) assert.equal(aisleFor(thing), aisle, thing);
 });
+
+test('facts without "that", and dinners on named days', () => {
+  const one = (x) => understand(x, ctx())[0];
+  assert.deepEqual(one('remember the wifi code is on the fridge'), { text: 'remember that the wifi code is on the fridge', r: { type: 'memory' } });
+  assert.equal(one('remember to ring the school').r.type, 'relay');
+  assert.equal(one('remember the milk').r.type === 'memory', false);
+  assert.equal(one('dinner boxing day leftovers').r.type, 'meal');
+  assert.equal(one('dinner boxing day leftovers').r.title, 'leftovers');
+  assert.equal(one('dinner with gran boxing day').r.type, 'event');
+  assert.equal(one('dinner new years eve at 7pm').r.type, 'event');
+});

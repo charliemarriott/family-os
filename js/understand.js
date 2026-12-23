@@ -71,6 +71,15 @@ export function parseHome(text, ref, people = []) {
   m = t.match(new RegExp(`^(?:the\\s+)?(?:dinner|tea|supper)\\s+(?:for\\s+)?(?:on\\s+)?(${DAYPART})\\s*(?:is|will be|:|-|–|=)?\\s+(.+)$`, 'i'))
     || t.match(new RegExp(`^(${DAYPART})(?:['’]s)?\\s+(?:dinner|tea|supper)\\s*(?:is|will be|:|-|–|=)?\\s+(.+)$`, 'i'));
   if (m && food(m[2])) return meal(m[1], m[2]);
+  // "Dinner boxing day leftovers", "tea 3rd jan curry": any other day we know
+  m = t.match(/^(?:dinner|tea|supper)\s+(?:for\s+|on\s+)?(.+)$/i);
+  if (m && !dated(m[1].split(' ')[0])) {
+    const words = m[1].split(' ');
+    for (let i = 2; i < words.length && i <= 3; i++) {
+      const w = extractWhen(words.slice(0, i).join(' '), ref);
+      if (w.date !== null && w.minutes === null && !w.rest && !w.doubts.length && food(words.slice(i).join(' '))) return meal(words.slice(0, i).join(' '), words.slice(i).join(' '));
+    }
+  }
   m = t.match(new RegExp(`^(?:the\\s+)?(?:dinner|tea|supper)\\s*(?:is|:|-|–|=)\\s*(.+?)(?:\\s+(${DAYPART}))?$`, 'i'));
   if (m && food(m[1])) return meal(m[2], m[1]);
   m = t.match(new RegExp(`^(?:(?:let['’]?s|shall we|we(?:['’]?re| are|['’]?ll| will)?|i(?:['’]?m| am))?\\s*(?:have|having|do|doing|making|cooking)\\s+)?(.+?)\\s+for\\s+(?:our\\s+)?(?:dinner|tea|supper)(?:\\s+(${DAYPART}))?$`, 'i'))
@@ -200,6 +209,9 @@ export function read(text, ctx) {
 
 export function understand(input, ctx) {
   return splitRequests(input, ctx).map((p) => {
+    // "Remember the wifi code is on the fridge" is a fact, not a job to do.
+    const fact = p.text.match(/^(?:please\s+)?remember\s+((?!to\b|that\b|when\b|if\b|how\b).+?\s(?:is|are|lives?|likes?|hates?|can['’]?t|doesn['’]?t|takes?|wears?)\s.+)$/i);
+    if (fact) { const w = extractWhen(fact[1], ctx.now); if (w.date === null && w.minutes === null) return { text: `remember that ${fact[1]}`, r: { type: 'memory' } }; }
     const r = read(p.text, ctx);
     if (p.notes && r.type === 'event') r.notes = p.notes;
     return { text: p.text, r };

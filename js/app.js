@@ -943,7 +943,7 @@ function handleInput(text, source = 'text') {
   }
   if (said.length) { markUndo(before); render(); }
   if (chat && !asks.length) { runAsk(chat, said.length ? before : null); return true; }
-  const [main, sub] = said.length > 1 ? [`Done: ${said.length} things`, said.map(([x]) => x).join(' · ')] : said[0] || [];
+  const [main, sub] = said.length > 1 ? [said.some(([x]) => /^(?:That|Already)/.test(x)) ? 'Here’s how that went' : `Done: ${said.length} things`, said.map(([x]) => x).join(' · ')] : said[0] || [];
   if (asks.length) { toAsk = [...asks, ...toAsk]; askSheet(main ? (said.length > 1 ? `${main}. ${sub}` : main) : ''); return true; }
   if (main) { toast(main, sub, { undo: true }); return true; }
   toast('I didn’t catch that', 'Try something like “Harry dentist Thursday 3pm” or “ask Mum about my black tie”.');
