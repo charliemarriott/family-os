@@ -375,21 +375,21 @@ function renderShopping() {
   const order = [...AISLES.map(([n]) => n), 'Other'].filter((n) => groups[n]);
   const row = (x) => `<label class="check-row ${x.done ? 'done' : ''}">
       <input type="checkbox" data-action="shop-toggle" data-id="${x.id}" ${x.done ? 'checked' : ''}>
-      <span class="tx"><b>${esc(x.text)}</b>${x.addedBy ? `<span>${esc(nameOf(x.addedBy))}</span>` : ''}</span>
+      <span class="tx"><b>${esc(x.text)}</b>${x.addedBy ? `<span>Added by ${esc(nameOf(x.addedBy))}</span>` : ''}</span>
       <button type="button" class="icon-btn sm" data-action="shop-delete" data-id="${x.id}" aria-label="Remove ${esc(x.text)}">×</button>
     </label>`;
   return `
     <form class="inline-add" data-form="shop-add" autocomplete="off">
-      <input name="text" placeholder="Add things, e.g. milk, eggs and bread" aria-label="Add to the shopping list">
+      <input name="text" placeholder="Milk, eggs, bread…" aria-label="Add to the shopping list">
       <button class="btn primary sm" type="submit">${I.plus}Add</button>
     </form>
     ${open.length ? order.map((n) => `<div class="section"><h2>${esc(n)}</h2></div><div class="card list">${groups[n].map(row).join('')}</div>`).join('')
-      : '<div class="card empty">The list is empty. Type above, or say “we need milk” in the box below.</div>'}
+      : '<div class="card empty">The list is empty. Add things above, or type “we need milk” in the box at the bottom of any screen.</div>'}
     ${done.length ? `<div class="section"><h2>In the trolley</h2><button class="link" data-action="shop-clear">Clear ${done.length}</button></div>
       <div class="card list">${done.map(row).join('')}</div>` : ''}
-    <div class="row" style="margin-top:12px">
+    ${open.length ? `<div class="row" style="margin-top:12px">
       <button class="btn sm" data-action="shop-share">${I.share}Send the list</button>
-    </div>
+    </div>` : ''}
     <p class="hint">Sorted into aisles automatically. Anyone in the family can add to it, and it’s the same list on every phone.</p>`;
 }
 
@@ -402,7 +402,7 @@ function renderMeals(ui) {
   const planned = days.filter((d) => mealOn(d)).length;
   return `
     <div class="week-nav">
-      <strong>${label}<small> · ${planned} of 7 planned</small></strong>
+      <strong>${label}<small>${planned} of 7 planned</small></strong>
       <div class="row">
         <button class="icon-btn" data-action="meal-week" data-n="-1" aria-label="Previous week">${I.left}</button>
         <button class="btn sm ghost" data-action="meal-week" data-n="0">This week</button>
@@ -416,7 +416,7 @@ function renderMeals(ui) {
         const past = d < startOfDay(t);
         return `<button class="meal ${isToday ? 'is-today' : ''} ${past ? 'past' : ''} ${m ? '' : 'empty'}" data-action="meal-open" data-day="${d}">
           <span class="d"><small>${new Date(d).toLocaleDateString('en-GB', { weekday: 'short' })}</small><b>${new Date(d).getDate()}</b></span>
-          <span class="tx"><strong>${m ? esc(m.title) : 'Plan dinner'}</strong><span>${m ? (m.ingredients?.length ? `${m.ingredients.length} ingredients` : 'No ingredients listed') + ` · ${esc(nameOf(m.by))}` : 'Tap to choose'}</span></span>
+          <span class="tx"><strong>${m ? esc(m.title) : past ? 'Nothing planned' : 'Plan dinner'}</strong><span>${m ? (m.ingredients?.length ? `${m.ingredients.length} ingredient${m.ingredients.length === 1 ? '' : 's'}` : 'No ingredients listed') + ` · by ${esc(nameOf(m.by))}` : past ? '' : 'Tap to choose'}</span></span>
           ${isToday ? '<span class="pill">Tonight</span>' : ''}
         </button>`;
       }).join('')}
@@ -443,8 +443,8 @@ function renderChores() {
   return `
     <div class="card stars">
       <div class="eyebrow">Stars this week</div>
-      ${board || '<p class="hint">No chores yet.</p>'}
-      <p class="hint" style="margin:8px 0 0">Resets every Monday. Agree a prize for the winner.</p>
+      ${board ? `${board}
+      <p class="hint" style="margin:8px 0 0">Resets every Monday. Agree a prize for the winner.</p>` : '<p class="hint" style="margin:0">No chores yet. Add one, say who does it, and they earn stars each time it’s done.</p>'}
     </div>
     ${s.people.filter((p) => byPerson[p.id]).map((p) => `
       <div class="section"><h2>${esc(p.name)}</h2></div>
@@ -458,7 +458,7 @@ function renderChores() {
       }).join('')}</div>`).join('')}
     <div class="row" style="margin-top:12px">
       <button class="btn sm" data-action="chore-add">${I.plus}Add a chore</button>
-      <button class="btn sm" data-action="chore-rotate">${I.rotate}Swap jobs round</button>
+      ${items('chore').length > 1 ? `<button class="btn sm" data-action="chore-rotate">${I.rotate}Swap the kids’ jobs round</button>` : ''}
     </div>`;
 }
 
@@ -472,10 +472,10 @@ function renderCountdowns() {
           <div class="cd-l">${c.days === 0 ? 'It’s today' : c.days === 1 ? 'day to go' : 'days to go'}</div>
           <b>${esc(c.title)}</b>
           <span>${new Date(c.date).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' })}</span>
-          ${c.auto ? '<small>From the family birthdays</small>' : `<button class="icon-btn sm" data-action="cd-delete" data-id="${c.id}" aria-label="Remove">×</button>`}
-        </div>`).join('') : '<div class="card empty">No countdowns yet.</div>'}
+          ${c.auto ? '<small>From the family birthdays</small>' : `<button class="icon-btn sm" data-action="cd-delete" data-id="${c.id}" aria-label="Remove ${esc(c.title)}">×</button>`}
+        </div>`).join('') : '<div class="card empty">No countdowns yet. Add a holiday, a party or the end of term.</div>'}
     </div>
-    <form class="inline-add" data-form="cd-add" autocomplete="off" style="margin-top:14px">
+    <form class="inline-add stack" data-form="cd-add" autocomplete="off" style="margin-top:14px">
       <input name="title" placeholder="What are you counting down to?" aria-label="Countdown name" required>
       <input name="date" type="date" aria-label="Date" required>
       <button class="btn primary sm" type="submit">${I.plus}Add</button>
@@ -596,14 +596,14 @@ export function parseIcs(text) {
 
 function icsSheet() {
   openSheet(`
-    <h2>Import a calendar</h2>
-    <p class="sub">School term dates, club fixtures or a work calendar. Choose a .ics file and pick who it’s for.</p>
+    <h2>Add events from a calendar file</h2>
+    <p class="sub">Schools, clubs and workplaces sometimes send their dates as a file ending in .ics. Choose it here and say who it’s for.</p>
     <form data-form="ics-import">
       <div class="field"><label for="icsFile">Calendar file (.ics)</label><input id="icsFile" name="file" type="file" accept=".ics,text/calendar" required></div>
       <div class="field"><label for="icsWho">Who is it for?</label>
         <select id="icsWho" name="who"><option value="all">Everyone</option>${store.state.people.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></div>
-      <div class="field"><label><input type="checkbox" name="future" checked> Only things from today onwards</label></div>
-      <div class="row end"><button type="button" class="btn ghost" data-action="close">Cancel</button><button class="btn primary" type="submit">Import</button></div>
+      <label class="check"><input type="checkbox" name="future" checked> Only things from today onwards</label>
+      <div class="row end"><button type="button" class="btn ghost" data-action="close">Cancel</button><button class="btn primary" type="submit">Add events</button></div>
     </form>`);
 }
 
@@ -619,7 +619,7 @@ function mealSheet(dayMs) {
       <div class="field"><label for="mealIng">Ingredients (separate with commas)</label><textarea id="mealIng" name="ingredients" rows="3" placeholder="Leave empty to fill in from ideas">${esc((m?.ingredients || []).join(', '))}</textarea></div>
       <div class="row end">
         ${m ? '<button type="button" class="btn danger" data-action="meal-clear">Clear</button>' : ''}
-        ${m?.ingredients?.length ? `<button type="button" class="btn" data-action="meal-to-shop" data-id="${m.id}">${I.cart}To shopping</button>` : ''}
+        ${m?.ingredients?.length ? `<button type="button" class="btn" data-action="meal-to-shop" data-id="${m.id}">${I.cart}Add to shopping</button>` : ''}
         <button class="btn primary" type="submit">Save</button>
       </div>
     </form>`);
@@ -826,7 +826,7 @@ export function homeSubmit(form, kind) {
         n++;
       }
       forceCloseSheet(); save();
-      toast(`Imported ${n} event${n === 1 ? '' : 's'}`, odd ? `${odd} repeat in an unusual pattern, so only the first date was added.` : n < list.length ? `${list.length - n} skipped (already there, or over 500).` : '', { undo: true });
+      toast(`Added ${n} event${n === 1 ? '' : 's'}`, odd ? `${odd} repeat in an unusual pattern, so only the first date was added.` : n < list.length ? `${list.length - n} skipped (already there, or over 500).` : '', { undo: true });
     }).catch((e) => toast('Couldn’t read that file', e.message));
     return true;
   }

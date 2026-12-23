@@ -32,6 +32,7 @@ export const I = {
   mic: '<svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Z"/><path d="M19 11a7 7 0 0 1-14 0M12 18v3"/></svg>',
   left: '<svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg>',
   right: '<svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>',
+  close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',
   check: '<svg viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg>',
   plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
   share: '<svg viewBox="0 0 24 24"><path d="M12 3v12M8 7l4-4 4 4M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>',
@@ -46,6 +47,8 @@ export const I = {
   send: '<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
 };
 
+for (const k of Object.keys(I)) I[k] = I[k].replace('<svg ', '<svg aria-hidden="true" ');
+
 export function avatar(id, size = '') {
   if (id === 'all') return `<span class="avatar all ${size}" title="Everyone"></span>`;
   const p = store.person(id);
@@ -54,21 +57,37 @@ export function avatar(id, size = '') {
 }
 
 // ---------- Pop-up panels ----------
+let openedFrom = null; // what to go back to when the panel closes
+
 export function openSheet(html, { locked = false } = {}) {
   const sheet = $('#sheet');
-  sheet.innerHTML = `<div class="grab"></div>${html}`;
+  if (sheet.hidden) openedFrom = document.activeElement;
+  sheet.innerHTML = `${locked ? '' : `<button type="button" class="sheet-x" data-action="close" aria-label="Close">${I.close}</button>`}${html}`;
+  const title = sheet.querySelector('h2');
+  if (title) { title.id ||= 'sheetTitle'; sheet.setAttribute('aria-labelledby', title.id); }
   sheet.hidden = false;
+  sheet.scrollTop = 0;
+  // The page behind stays still, and out of reach of VoiceOver.
+  document.body.classList.add('sheet-open');
+  $('#app').inert = true;
   $('#toast').hidden = true; // it would cover the panel's buttons
   $('#scrim').hidden = false;
   $('#scrim').dataset.locked = locked ? '1' : '';
-  const first = sheet.querySelector('input, textarea, button');
+  // On a phone, focusing a box would throw the keyboard up, so focus the panel.
+  const first = sheet.querySelector('input, textarea, button:not(.sheet-x)');
   if (first && window.matchMedia('(min-width: 700px)').matches) first.focus();
+  else sheet.focus({ preventScroll: true });
 }
 
 export function closeSheet() {
   if ($('#scrim').dataset.locked) return;
+  if ($('#sheet').hidden) return;
   $('#sheet').hidden = true;
   $('#scrim').hidden = true;
+  document.body.classList.remove('sheet-open');
+  $('#app').inert = false;
+  if (openedFrom?.isConnected) openedFrom.focus({ preventScroll: true });
+  openedFrom = null;
 }
 
 export function forceCloseSheet() {
@@ -103,7 +122,7 @@ export function toast(main, sub = '', { undo = false } = {}) {
   el.innerHTML = `<span class="tx">${esc(main)}${sub ? `<small>${esc(sub)}</small>` : ''}</span>${undo ? '<button data-action="undo">Undo</button>' : ''}`;
   el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.hidden = true; }, undo ? 6000 : 3500);
+  toastTimer = setTimeout(() => { el.hidden = true; }, Math.max(undo ? 6000 : 3500, `${main}${sub}`.length * 70));
 }
 
 // ---------- Theme ----------
@@ -111,4 +130,9 @@ export function applyTheme(theme) {
   const root = document.documentElement;
   if (theme === 'light' || theme === 'dark') root.dataset.theme = theme;
   else delete root.dataset.theme;
+  // The strip behind the iPhone's clock matches too.
+  document.querySelectorAll('meta[name="theme-color"]').forEach((m) => {
+    m.dataset.own ||= m.content;
+    m.content = theme === 'light' ? '#F5F2EC' : theme === 'dark' ? '#151412' : m.dataset.own;
+  });
 }
