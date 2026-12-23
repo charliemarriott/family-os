@@ -1,6 +1,6 @@
 // Which part of the shop something is in. Used by the app and the server.
 
-const AISLES = [
+export const AISLES = [
   ['Fruit & veg', /\b(apple|banana|orange|lemon|lime|grape|berr|melon|pear|peach|plum|avocado|tomato|potato|onion|garlic|carrot|pepper|broccoli|lettuce|salad|spinach|cucumber|courgette|mushroom|leek|celery|herb|parsley|basil|coriander|ginger|veg|fruit|kale|cabbage|sprout|parsnip|swede|beans?)\b/i],
   ['Fridge', /\b(milk|cheese|butter|yog|cream|egg|ham|bacon|sausage|chicken|mince|beef|pork|lamb|fish|salmon|cod|prawn|houmous|hummus|juice|parmesan|cheddar)\b/i],
   ['Bakery', /\b(bread|loaf|sourdough|roll|bagel|croissant|wrap|pitta|crumpet|muffin|cake|bun|baguette)\b/i],
