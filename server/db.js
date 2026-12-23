@@ -13,7 +13,8 @@ let ready = null;
 function connect() {
   if (pool) return pool;
   pool = new pg.Pool({
-    connectionString: process.env.DATABASE_URL, max: 5, idleTimeoutMillis: 5000, connectionTimeoutMillis: 15000, query_timeout: 25000,
+    // Check the server's certificate properly, which is what 'require' already means today.
+    connectionString: process.env.DATABASE_URL.replace('sslmode=require', 'sslmode=verify-full'), max: 5, idleTimeoutMillis: 5000, connectionTimeoutMillis: 15000, query_timeout: 25000,
   });
   // A dropped idle connection isn't a problem: the pool opens a new one.
   pool.on('error', (e) => console.warn('database connection dropped', e.message));
