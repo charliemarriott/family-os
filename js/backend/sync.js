@@ -1,0 +1,47 @@
+// How changes travel between phones without anyone's getting lost.
+//
+// Each phone remembers what the database looked like last time ("base"). Saving
+// sends only what this phone changed since then, column by column. Fetching
+// merges what others changed with anything not sent yet. No outside code and no
+// network in here, so it can be tested on its own.
+
+// The same data always gives the same text, whatever order the parts are in.
+export function canon(v) {
+  if (Array.isArray(v)) return `[${v.map((x) => canon(x ?? null)).join(',')}]`;
+  if (v && typeof v === 'object') return `{${Object.keys(v).filter((k) => v[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(',')}}`;
+  return JSON.stringify(v ?? null);
+}
+export const same = (a, b) => canon(a) === canon(b);
+export const byId = (rows) => new Map(rows.map((r) => [r.id, r]));
+
+// What this phone changed. `base` and `local` are Maps of id to database row.
+export function diff(base, local) {
+  const inserts = []; const updates = []; const removes = [];
+  for (const [id, row] of local) {
+    const old = base.get(id);
+    if (!old) { inserts.push(row); continue; }
+    const patch = {};
+    for (const k of Object.keys(row)) if (!same(row[k], old[k])) patch[k] = row[k];
+    if (Object.keys(patch).length) updates.push({ id, patch, old });
+  }
+  for (const id of base.keys()) if (!local.has(id)) removes.push(id);
+  return { inserts, updates, removes };
+}
+
+// What to show after fetching: their changes, plus ours that haven't been sent.
+export function merge(base, local, remote) {
+  const out = new Map();
+  for (const [id, theirs] of remote) {
+    const old = base.get(id); const ours = local.get(id);
+    if (!ours) { if (!old) out.set(id, theirs); continue; } // we deleted it, and that's still to send
+    if (!old || same(ours, old)) { out.set(id, theirs); continue; }
+    // Once a message has been answered, a phone that was offline can't reopen it.
+    if (theirs.status === 'done' && 'chases' in theirs && old.status !== 'done') { out.set(id, theirs); continue; }
+    const row = { ...theirs };
+    for (const k of Object.keys(ours)) if (!same(ours[k], old[k])) row[k] = ours[k];
+    out.set(id, row);
+  }
+  // New here and not sent yet. If it was in `base`, someone else deleted it.
+  for (const [id, ours] of local) if (!remote.has(id) && !base.has(id)) out.set(id, ours);
+  return out;
+}

@@ -2,12 +2,12 @@
 //
 // `store.state` holds everything the screens show. Changes are written with
 // store.save(), which hands them to the backend: either this device only
-// (demo mode) or the shared online database (Supabase), see js/backend/.
+// (demo mode) or the shared online database, see js/backend/.
 
 import { startOfDay } from './parser.js';
 
 const HOUR = 3600e3;
-const DEVICE_KEY = 'familyos.device.v2';
+const deviceKey = (demo) => (demo ? 'familyos.device.v2' : 'familyos.device.online');
 
 export const PERSON_COLOURS = ['#C8553D', '#3D6FA8', '#7A5BA6', '#C9921A', '#2E8B7A', '#B84A7E', '#5C7A2E', '#8A6A4F'];
 
@@ -30,6 +30,9 @@ export const DEFAULT_PREFS = {
   aiRundown: false,
   aiModel: '', // empty means the server's default
   composerAI: true, // send questions in the box to the assistant
+  pushRundown: true,
+  pushMessages: true,
+  pushEvents: true,
 };
 
 // The demo family: Mum, Dad, and Charlie (oldest), Harry and Monty (youngest).
@@ -141,8 +144,8 @@ export function demoItems(now) {
 const DAY_MS = 864e5;
 
 // Settings that only belong to this browser (not synced).
-function loadDevice() {
-  try { return JSON.parse(localStorage.getItem(DEVICE_KEY)) || {}; } catch { return {}; }
+function loadDevice(demo) {
+  try { return JSON.parse(localStorage.getItem(deviceKey(demo))) || {}; } catch { return {}; }
 }
 
 export const store = {
@@ -157,7 +160,9 @@ export const store = {
 
   // Called after sign in with what the backend loaded.
   setLoaded(loaded) {
-    const device = { clockOffset: 0, notifiedIds: [], viewAs: null, ...loadDevice() };
+    const device = { clockOffset: 0, notifiedIds: [], viewAs: null, ...loadDevice(this.backend?.isDemo) };
+    // The pretend clock and "view as" are for the demo only.
+    if (!this.backend?.isDemo) { device.clockOffset = 0; device.viewAs = null; }
     this.state = {
       family: loaded.family,
       people: loaded.people || [],
@@ -184,7 +189,7 @@ export const store = {
 
   save() {
     if (!this.state) return;
-    try { localStorage.setItem(DEVICE_KEY, JSON.stringify(this.state.device)); } catch { /* full */ }
+    try { localStorage.setItem(deviceKey(this.backend?.isDemo), JSON.stringify(this.state.device)); } catch { /* full */ }
     this.backend?.save(this.state);
   },
 

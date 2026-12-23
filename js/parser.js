@@ -154,6 +154,49 @@ export function extractWhen(text, now) {
   return { date, minutes, endMinutes, rest };
 }
 
+// Finds "every Tuesday", "Mondays and Wednesdays", "fortnightly", "until 17 July".
+// Returns null if nothing repeats, otherwise { repeat, days, until, rest }, where
+// `rest` is the text with the repeating words turned back into a plain day.
+export function extractRepeat(text, now) {
+  let t = ` ${text} `;
+  let repeat = null;
+  let days = [];
+  const swap = (re, kind, fn) => {
+    if (repeat) return;
+    const m = t.match(re);
+    if (!m) return;
+    repeat = kind;
+    t = `${t.slice(0, m.index)} ${fn ? fn(m) : ''} ${t.slice(m.index + m[0].length)}`;
+  };
+  const DAYS = `${DAY_RE}s?(?:\\s*(?:,|and|&)\\s*${DAY_RE}s?)*`;
+  const readDays = (m) => {
+    days = [...new Set((m[0].match(new RegExp(`\\b${DAY_RE}s?\\b`, 'gi')) || []).map(dayIndex))];
+    return DAY_NAMES[days[0]];
+  };
+  swap(/\b(?:every|each)\s+(?:week\s?day|school\s?day)\b|\b(?:on\s+)?weekdays\b/i, 'weekday');
+  swap(new RegExp(`\\b(?:every\\s+(?:other|second)|fortnightly\\s+on|every\\s+(?:two|2)\\s+weeks\\s+on)\\s+${DAYS}\\b`, 'i'), 'fortnight', readDays);
+  swap(/\b(?:fortnightly|every\s+(?:other|second)\s+week|every\s+(?:two|2)\s+weeks|every\s+fortnight)\b/i, 'fortnight');
+  swap(new RegExp(`\\b(?:every|each|weekly\\s+on)\\s+(?:week\\s+on\\s+)?${DAYS}\\b`, 'i'), 'week', readDays);
+  // Plurals: "swimming Tuesdays 4pm". "Sat" and "Sun" need the full word.
+  swap(new RegExp(`\\b(?:on\\s+)?(?:${DAY_NAMES.join('|')})s(?:\\s*(?:,|and|&)\\s*(?:${DAY_NAMES.join('|')})s)*\\b`, 'i'), 'week', readDays);
+  swap(/\b(?:every\s+day|each\s+day|daily)\b/i, 'day');
+  swap(/\b(?:every\s+week|each\s+week|weekly)\b/i, 'week');
+  swap(/\b(?:every\s+month|each\s+month|monthly)\b/i, 'month');
+  swap(/\b(?:every\s+year|each\s+year|yearly|annually)\b/i, 'year');
+  if (!repeat) return null;
+
+  let until = null;
+  const u = t.match(/\b(?:until|till|up to)\s+(.+)$/i);
+  if (u) {
+    const w = extractWhen(u[1], now);
+    if (w.date !== null && w.minutes === null) {
+      until = addDays(w.date, 1) - 1;
+      t = `${t.slice(0, u.index)} ${w.rest}`;
+    }
+  }
+  return { repeat, days, until, rest: t.replace(/\s+/g, ' ').trim() };
+}
+
 // ---- People ----
 
 const ALIASES = {
@@ -258,7 +301,10 @@ export function interpret(input, { people, meId, now }) {
   }
 
   // 3. Calendar events: anything with a day or a time in it.
-  const w = extractWhen(s, now);
+  let rep = extractRepeat(s, now);
+  let w = extractWhen(rep ? rep.rest : s, now);
+  // "Take vitamins every day" has no time, so it's a to-do and not a calendar entry.
+  if (rep && w.date === null && w.minutes === null) { rep = null; w = extractWhen(s, now); }
   if (w.date === null && w.minutes === null) {
     // No day or time: keep it as a to-do for the person who typed it,
     // which gets nudged at good moments until it's ticked off.
@@ -271,13 +317,25 @@ export function interpret(input, { people, meId, now }) {
     day = startOfDay(now);
     if (day + w.minutes * 60e3 < now) day = addDays(day, 1);
   }
+  if (rep?.repeat === 'weekday') while ([0, 6].includes(new Date(day).getDay())) day = addDays(day, 1);
   const who = findPeople(s, people, meId);
   let title = stripLeadingNames(w.rest, people, meId);
   title = capitalise(title || 'Something on');
   const allDay = w.minutes === null;
   const start = allDay ? day : day + w.minutes * 60e3;
   const end = allDay ? day + DAY : day + (w.endMinutes !== null && w.endMinutes > w.minutes ? w.endMinutes : w.minutes + 60) * 60e3;
-  return { type: 'event', title, people: who.length ? who : [meId], start, end, allDay };
+  const event = { type: 'event', title, people: who.length ? who : [meId], start, end, allDay };
+  if (rep) {
+    event.repeat = rep.repeat;
+    event.repeatUntil = rep.until;
+    // "Mondays and Wednesdays" is two repeating events, one for each day.
+    const from = new Date(day).getDay();
+    event.more = rep.days.slice(1).map((d) => {
+      const gap = (d - from + 7) % 7;
+      return { start: addDays(start, gap), end: addDays(end, gap) };
+    });
+  }
+  return event;
 }
 
 // Forwarded or pasted emails: finds the subject and the first date/time in the body.

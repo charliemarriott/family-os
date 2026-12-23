@@ -6,10 +6,11 @@ import {
   now, tick, fmtTime, fmtDay, fmtDate, fmtAgo, fmtIn, eventWhen, nameOf, isFor, eventsFor, whoLabel,
   createRelay, sendNow, answer, snooze, relayForRecipient, relayForSender, relayStatus, nudgesFor, rundownFor,
 } from './brain.js';
-import { $, esc, I, avatar, openSheet, closeSheet, forceCloseSheet, toast, markUndo, takeUndo, applyTheme } from './ui.js';
-import { pickBackend } from './backend/index.js';
-import { showSignIn, showFamilySetup, showPickPerson, showLoading, hideAuth } from './auth.js';
-import { ask, aiMode, aiModeLabel, ownKey, testAI, aiRundown, FREE_ROUTER } from './ai.js';
+import { $, esc, I, avatar, openSheet, closeSheet, forceCloseSheet, toast, markUndo, takeUndo, rebaseUndo, applyTheme } from './ui.js';
+import { pickBackend, hasOnline } from './backend/index.js';
+import { REPEATS, dayKey } from './shared/recur.js';
+import { showSignIn, showFamilySetup, showPickPerson, showLoading, hideAuth, inviteFromLink } from './auth.js';
+import { ask, checkServerAI, saveServerKey, aiMode, aiModeLabel, ownKey, testAI, aiRundown, FREE_ROUTER } from './ai.js';
 import {
   initHome, renderHome, renderKitchen, startKitchenClock, todayExtras, homeNudges, homeRundownLines,
   parseHome, applyHome, homeClick, homeSubmit, weatherPlace,
@@ -38,6 +39,9 @@ const ui = {
   askBusy: false,
   aiRundown: null, // { key, text }
   aiRundownBusy: false,
+  net: { online: true, pending: false },
+  push: 'unknown', // unknown | off | on | busy
+  calLink: undefined, // undefined until we've asked the server
 };
 
 let backend = null;
@@ -47,6 +51,7 @@ function snapshot() {
 }
 
 const isDemo = () => !!backend?.isDemo;
+const isOwner = () => isDemo() || store.state.family.createdBy === store.state.user?.id;
 
 // ---------- Small helpers ----------
 function me() {
@@ -103,10 +108,15 @@ function render() {
   $('#composerInput').placeholder = ui.tab === 'ask' ? 'Ask Family OS anything…' : 'Tell Family OS…';
   const view = $('#view');
   const screens = { today: renderToday, calendar: renderCalendar, messages: renderMessages, home: () => renderHome(ui), ask: renderAsk, family: renderFamily, settings: renderSettings, memory: renderMemory, kitchen: renderKitchen };
-  view.innerHTML = (ui.tab === 'kitchen' ? '' : viewAsBanner()) + screens[ui.tab]();
+  view.innerHTML = netBanner() + (ui.tab === 'kitchen' ? '' : viewAsBanner()) + screens[ui.tab]();
   if (ui.tab === 'kitchen') startKitchenClock();
   if (ui.tab === 'ask') requestAnimationFrame(() => window.scrollTo(0, document.body.scrollHeight));
   if (ui.tab === 'today') maybeAutoRundown();
+}
+
+function netBanner() {
+  if (ui.net.online) return '';
+  return `<div class="banner" role="status">No signal. ${ui.net.pending ? 'Your changes are saved on this phone and will send when you’re back.' : 'You’re seeing the last copy saved on this phone.'}</div>`;
 }
 
 function viewAsBanner() {
@@ -194,10 +204,10 @@ function srcIcon(e) {
 
 function eventHTML(e, t = now()) {
   const past = e.end < t;
-  return `<button class="event ${past ? 'past' : ''}" style="--c:${eventColour(e)}" data-action="open-event" data-id="${e.id}">
+  return `<button class="event ${past ? 'past' : ''}" style="--c:${eventColour(e)}" data-action="open-event" data-id="${e.id}" data-at="${e.start}">
     <span class="bar"></span>
     <span class="time">${e.allDay ? 'All day' : `${fmtTime(e.start)}<small>${fmtTime(e.end)}</small>`}</span>
-    <span class="tx"><strong>${esc(e.title)}</strong><span>${esc(whoLabel(e))}${srcIcon(e)}</span></span>
+    <span class="tx"><strong>${esc(e.title)}</strong><span>${esc(whoLabel(e))}${e.location ? ` · ${esc(e.location)}` : ''}${e.repeat ? `<span class="src" title="${REPEATS[e.repeat]}">${I.rotate}</span>` : ''}${srcIcon(e)}</span></span>
     <span class="avatars">${e.people.slice(0, 3).map((p) => avatar(p, 'sm')).join('')}</span>
   </button>`;
 }
@@ -208,7 +218,7 @@ function renderCalendar() {
   const ws = ui.calWeekStart;
   const filterId = ui.calFilter;
   const people = store.state.people;
-  const evs = (from, to) => eventsFor(filterId, from, to);
+  const evs = (day) => eventsFor(filterId, day, addDays(day, 1));
 
   const chips = `<div class="chips">
     <button class="chip" data-action="cal-filter" data-id="all" aria-pressed="${filterId === 'all'}">${avatar('all', 'sm')}Everyone</button>
@@ -228,7 +238,7 @@ function renderCalendar() {
   </div>
   <div class="week">
     ${days.map((d) => {
-      const list = evs(d, d + DAY);
+      const list = evs(d);
       const dots = list.slice(0, 4).map((e) => `<i style="--c:${eventColour(e)}"></i>`).join('');
       const dt = new Date(d);
       return `<button data-action="cal-day" data-day="${d}" ${startOfDay(t) === d ? 'aria-current="date"' : ''} aria-pressed="${ui.calDay === d}">
@@ -238,7 +248,7 @@ function renderCalendar() {
 
   const shown = ui.calDay !== null ? [ui.calDay] : days;
   const blocks = shown.map((d) => {
-    const list = evs(d, d + DAY);
+    const list = evs(d);
     const isToday = startOfDay(t) === d;
     if (!list.length && ui.calDay === null && d < startOfDay(t)) return '';
     return `<section class="day-block ${isToday ? 'is-today' : ''}">
@@ -257,7 +267,7 @@ function renderCalendar() {
       ${ui.calDay !== null ? '<button class="btn sm ghost" data-action="cal-day" data-day="">Show whole week</button>' : ''}
     </div>
     ${blocks}
-    <p class="hint">No forms: type things like <code>Dad car service 21/12 8:30am</code> or <code>family dinner Sunday 6pm</code> in the box below, or paste an email.</p>`;
+    <p class="hint">No forms: type things like <code>Dad car service 21/12 8:30am</code> or <code>Monty swimming every Tuesday 4:30pm</code> in the box below, or paste an email. Tap anything to change it.</p>`;
 }
 
 function msgToMeHTML(r) {
@@ -438,8 +448,8 @@ function renderFamily() {
     <div class="section"><h2>${esc(s.family.name)}</h2><button class="link" data-action="edit-family-name">Rename</button></div>
     <div class="card invite">
       <div><div class="eyebrow">Invite code</div><div class="code">${esc(s.family.inviteCode || '')}</div>
-      <p class="hint" style="margin:4px 0 0">${isDemo() ? 'In demo mode this only works in this browser. Once online, family members sign up and type this code to join.' : 'Send this to family members. They create an account, then type it to join.'}</p></div>
-      <div class="row"><button class="btn sm" data-action="copy-invite">${I.copy}Copy</button><button class="btn sm ghost" data-action="new-invite">New code</button></div>
+      <p class="hint" style="margin:4px 0 0">${isDemo() ? 'In demo mode this only works in this browser.' : 'Send this to your family. The link fills in the code for them. Only share it with people you want in here.'}</p></div>
+      <div class="row"><button class="btn sm primary" data-action="copy-invite">${I.share}Send invite</button>${isOwner() ? '<button class="btn sm ghost" data-action="new-invite">New code</button>' : ''}</div>
     </div>
 
     <div class="section"><h2>The family</h2><button class="link" data-action="add-person">Add someone</button></div>
@@ -468,7 +478,6 @@ function renderSettings() {
   const p = store.person(s.myPersonId);
   const prefs = s.prefs;
   const mode = aiMode();
-  const notif = 'Notification' in window ? Notification.permission : 'unsupported';
   const offset = s.device.clockOffset || 0;
   const provider = { google: 'Google', email: 'Email and password', guest: 'Guest (demo)' }[u.provider] || u.provider;
   const hours = [5, 6, 7, 8, 9];
@@ -478,7 +487,7 @@ function renderSettings() {
     <div class="card list">
       <div class="list-item profile">${avatar(p.id, 'lg')}<span class="tx"><b>${esc(u.name || p.name)}</b><span>${esc(u.email || '')}</span><span>Signed in with ${esc(provider)}</span></span></div>
       <button class="list-item" data-action="edit-account">${I.user}<span class="tx"><b>Your name</b><span>${esc(u.name || 'Not set')}</span></span><span class="chev">${I.right}</span></button>
-      ${u.provider === 'email' ? `<button class="list-item" data-action="change-password">${I.lock}<span class="tx"><b>Change password</b><span>At least 8 characters</span></span><span class="chev">${I.right}</span></button>` : ''}
+      ${u.provider === 'email' || !isDemo() ? `<button class="list-item" data-action="change-password">${I.lock}<span class="tx"><b>${u.provider === 'email' ? 'Change password' : 'Add a password'}</b><span>At least 8 characters</span></span><span class="chev">${I.right}</span></button>` : ''}
       <button class="list-item" data-action="sign-out">${I.out}<span class="tx"><b>Sign out</b><span>Your data stays saved</span></span></button>
     </div>
 
@@ -501,7 +510,17 @@ function renderSettings() {
     <div class="section"><h2>AI assistant</h2></div>
     <div class="card note">
       <p style="margin-top:0"><b>${esc(aiModeLabel(mode))}.</b></p>
-      ${mode === 'server' ? `<p>Uses free models through OpenRouter. Your key is kept on the server, never in the app.</p>` : ''}
+      ${!backend.isDemo && mode === 'server' ? '<p>Uses free models through OpenRouter. The key is kept on the server.</p>' : ''}
+      ${!backend.isDemo && isOwner() ? `
+        ${mode === 'server' ? '' : '<p>To switch on real AI for everyone, paste a free <b>OpenRouter key</b> (openrouter.ai, Keys, Create). Set its credit limit to 0 so it can never spend money.</p>'}
+        <form data-form="server-key" class="row">
+          <label class="sr-only" for="srvKey">OpenRouter key</label>
+          <input id="srvKey" name="key" type="password" autocomplete="off" placeholder="${mode === 'server' ? 'Paste a new key to replace it' : 'sk-or-v1-…'}" style="flex:1;min-width:180px">
+          <button class="btn sm primary" type="submit">Save key</button>
+          ${mode === 'server' ? '<button class="btn sm ghost" type="button" data-action="remove-server-key">Switch AI off</button>' : ''}
+        </form>` : ''}
+      ${!backend.isDemo && !isOwner() && mode !== 'server' ? `<p>${esc(s.people.find((x) => x.userId === s.family.createdBy)?.name || 'Whoever set up the family')} can switch on real AI from their Settings.</p>` : ''}
+      <p class="hint">When AI is on, what you ask is sent to OpenRouter and the free model it picks, along with your family’s calendar, lists and memories (including your private ones). Free models may keep or learn from what they’re sent.</p>
       ${backend.isDemo ? `
         <p>To try real AI now, paste an <b>OpenRouter key</b>. It’s saved on this device only and sent only to OpenRouter. Family OS only uses <b>free models</b>, so this costs nothing. See the setup guide for how to get one.</p>
         <form data-form="key" class="row">
@@ -524,21 +543,18 @@ function renderSettings() {
         <span>${isStandalone() ? 'Done. You’re using it like an app.' : 'On iPhone: open this page in Safari, tap the Share button, then “Add to Home Screen”.'}</span></span>
         ${isStandalone() ? `<span style="color:var(--accent)">${I.check}</span>` : `<span class="chev">${I.share}</span>`}
       </div>
-      <div class="list-item"><span class="tx"><b>Notifications</b>
-        <span>${notif === 'granted' ? 'On. You’ll get nudges while Family OS is open.'
-          : notif === 'denied' ? 'Blocked in your phone’s settings.'
-          : notif === 'unsupported' ? 'On iPhone, add Family OS to your Home Screen first, then turn these on.'
-          : 'Get nudges as alerts, not just on this screen.'}</span></span>
-        ${notif === 'default' ? '<button class="btn sm" data-action="notify">Turn on</button>' : ''}
-      </div>
+      ${notifyRow()}
+      ${!backend.isDemo && ui.push === 'on' ? toggle('pushRundown', 'Morning rundown', `Your day at ${prefs.rundownHour}am`) + toggle('pushMessages', 'Messages and reminders', 'When it’s a good moment for you') + toggle('pushEvents', 'An hour before events', 'Parents hear about the kids’ ones too') : ''}
     </div>
+
+    ${backend.isDemo ? '' : calendarLinkCard()}
 
     <div class="section"><h2>Connection</h2></div>
     <div class="card note">
       <p style="margin-top:0">${I.cloud} <b>${esc(backend.label)}.</b></p>
       ${backend.isDemo
-        ? '<p>Each browser has its own copy, so the family can’t share yet. Switching on the online database (free) gives real accounts, Google sign-in and one shared calendar on every phone. The setup guide is in the project, in docs/SETUP.md.</p>'
-        : '<p>Changes save straight away and show up on everyone’s phone.</p>'}
+        ? `<p>This is the demo, so nothing here is shared between phones.${hasOnline ? ' <a class="link" href="app.html">Go to the real Family OS</a>' : ''}</p>`
+        : `<p>${ui.net.online ? (ui.net.pending ? 'Saving your latest changes…' : 'Everything is saved and shared.') : 'No signal. Changes are kept on this phone until it’s back.'}</p>`}
     </div>
 
     ${backend.isDemo ? `
@@ -573,6 +589,46 @@ function renderSettings() {
       <button class="list-item danger-text" data-action="delete-account">${I.trash}<span class="tx"><b>Delete my account</b><span>Removes your login, private memories and chats</span></span></button>
     </div>
     <p class="hint center">Family OS ${backend.isDemo ? 'demo' : ''} · made for the family</p>`;
+}
+
+const canPush = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+
+function notifyRow() {
+  const permission = 'Notification' in window ? Notification.permission : 'unsupported';
+  const supported = isDemo() ? permission !== 'unsupported' : canPush();
+  let text; let button = '';
+  if (!supported) text = 'On iPhone, add Family OS to your Home Screen first, open it from there, then turn these on.';
+  else if (permission === 'denied') text = 'Blocked. Turn them back on for Family OS in your phone’s settings.';
+  else if (isDemo()) {
+    text = permission === 'granted' ? 'On while the demo is open.' : 'Get nudges as alerts, not just on this screen.';
+    if (permission === 'default') button = '<button class="btn sm" data-action="notify">Turn on</button>';
+  } else if (ui.push === 'on') {
+    text = 'On, even when your phone is locked.';
+    button = '<span class="row"><button class="btn sm" data-action="push-test">Test</button><button class="btn sm ghost" data-action="push-off">Turn off</button></span>';
+  } else {
+    text = 'Get messages, reminders and your morning rundown even when your phone is locked.';
+    button = `<button class="btn sm primary" data-action="push-on" ${ui.push === 'busy' ? 'disabled' : ''}>${ui.push === 'busy' ? 'Turning on…' : 'Turn on'}</button>`;
+  }
+  return `<div class="list-item"><span class="tx"><b>Notifications</b><span>${text}</span></span>${button}</div>`;
+}
+
+function calendarLinkCard() {
+  if (ui.calLink === undefined) {
+    ui.calLink = null;
+    backend.calendarLink().then((x) => { ui.calLink = x; if (x && ui.tab === 'settings') render(); }).catch(() => { ui.calLink = undefined; });
+  }
+  return `<div class="section"><h2>Share with other calendars</h2></div>
+    <div class="card note">
+      <p style="margin-top:0">A private link that puts the family calendar inside Google, Apple or Outlook calendar and keeps it up to date. Assistants that can read your Google Calendar can then see it too.</p>
+      ${ui.calLink ? `
+        <div class="row">
+          <button class="btn sm primary" data-action="cal-link-copy">${I.copy}Copy link</button>
+          <a class="btn sm" href="${esc(ui.calLink.replace(/^https:/, 'webcal:'))}">Add to Apple Calendar</a>
+          <button class="btn sm ghost" data-action="cal-link-off">Switch off</button>
+        </div>
+        <p class="hint">Google: on a computer, open Google Calendar, Other calendars, +, From URL, and paste the link. Google can take several hours to pick up changes. Anyone with this link can read the family calendar, so only give it to people you trust.</p>`
+        : '<button class="btn sm" data-action="cal-link-on">Make a link</button>'}
+    </div>`;
 }
 
 // ---------- Morning rundown by AI ----------
@@ -612,32 +668,115 @@ function pickPersonSheet() {
     </div>`);
 }
 
-function textSheet({ title, sub = '', form, label, value = '', type = 'text', button = 'Save' }) {
+function textSheet({ title, sub = '', form, label, value = '', type = 'text', button = 'Save', before = '' }) {
   openSheet(`
     <h2>${esc(title)}</h2>${sub ? `<p class="sub">${esc(sub)}</p>` : ''}
     <form data-form="${form}">
+      ${before}
       <div class="field"><label for="tsInput">${esc(label)}</label><input id="tsInput" name="value" type="${type}" value="${esc(value)}" required ${type === 'password' ? 'minlength="8" autocomplete="new-password"' : ''}></div>
       <div class="row end"><button type="button" class="btn ghost" data-action="close">Cancel</button><button class="btn primary" type="submit">${esc(button)}</button></div>
     </form>`);
 }
 
 // ---------- Sheets (pop-up panels) ----------
-function eventSheet(id) {
-  const e = store.state.events.find((x) => x.id === id);
-  if (!e) return;
-  const src = { email: 'from an email', voice: 'from a voice note', text: 'from a quick text', demo: '' }[e.source] || '';
+const pad2 = (n) => String(n).padStart(2, '0');
+const timeValue = (ms) => { const d = new Date(ms); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
+const fromInputs = (date, time = '00:00') => {
+  const [y, m, d] = date.split('-').map(Number); const [h, mi] = time.split(':').map(Number);
+  return new Date(y, m - 1, d, h, mi).getTime();
+};
+
+// The one day of a repeating event that was tapped, or the event itself.
+function occurrenceAt(e, at) {
+  if (!e.repeat || !at) return e;
+  return eventsFor('all', at, at + 1).find((x) => x.id === e.id && x.start === at) || e;
+}
+
+function eventSheet(id, at) {
+  const base = store.state.events.find((x) => x.id === id);
+  if (!base) return;
+  const e = occurrenceAt(base, at);
+  const src = { email: 'from an email', voice: 'from a voice note', text: 'from a quick text', ai: 'by the assistant', import: 'from a calendar file' }[e.source] || '';
+  const day = fmtDay(e.start, now(), { long: true });
+  const lastDay = addDays(e.end, -1);
   const when = e.allDay
-    ? `${fmtDay(e.start, now(), { long: true })}, all day`
-    : `${fmtDay(e.start, now(), { long: true })}, ${fmtTime(e.start)} to ${fmtTime(e.end)}`;
+    ? (startOfDay(lastDay) > e.start ? `${day} to ${fmtDay(lastDay, now(), { long: true })}` : `${day}, all day`)
+    : `${day}, ${fmtTime(e.start)} to ${fmtTime(e.end)}`;
   openSheet(`
     <h2>${esc(e.title)}</h2>
-    <p class="sub">${esc(when)}</p>
+    <p class="sub">${esc(when)}${e.repeat ? `<br>${REPEATS[e.repeat]}${e.repeatUntil ? ` until ${fmtDate(e.repeatUntil)}` : ''}` : ''}</p>
     <div class="row">${e.people.map((p) => avatar(p)).join('')}<span>${esc(whoLabel(e))}</span></div>
+    ${e.location ? `<p>${esc(e.location)}</p>` : ''}
+    ${e.notes ? `<p style="white-space:pre-line">${esc(e.notes)}</p>` : ''}
     ${e.createdBy ? `<p class="hint">Added by ${esc(nameOf(e.createdBy))} ${src}</p>` : ''}
     <div class="row end">
-      <button class="btn danger" data-action="delete-event" data-id="${e.id}">Delete</button>
-      <button class="btn primary" data-action="close">Close</button>
+      ${e.repeat && e.occ
+        ? `<button class="btn danger" data-action="skip-event" data-id="${e.id}" data-key="${e.occ}">Delete just this one</button>
+           <button class="btn danger" data-action="delete-event" data-id="${e.id}">Delete all</button>`
+        : `<button class="btn danger" data-action="delete-event" data-id="${e.id}">Delete</button>`}
+      <button class="btn primary" data-action="edit-event" data-id="${e.id}" data-at="${e.start}">Change</button>
     </div>`);
+}
+
+function editEventSheet(id, at) {
+  const base = store.state.events.find((x) => x.id === id);
+  if (!base) return;
+  const e = occurrenceAt(base, at);
+  const everyone = e.people.includes('all');
+  openSheet(`
+    <h2>Change event</h2>
+    ${e.repeat ? '<p class="sub">This repeats, so changes apply to every one of them.</p>' : ''}
+    <form data-form="event" data-id="${e.id}" data-at="${e.start}">
+      <div class="field"><label for="evTitle">What</label><input id="evTitle" name="title" value="${esc(e.title)}" maxlength="120" required autocomplete="off"></div>
+      <fieldset class="field who-pick"><legend>Who</legend>
+        <div class="chips wrap">${store.state.people.map((p) => `<label class="chip"><input type="checkbox" name="who" value="${esc(p.id)}" ${everyone || e.people.includes(p.id) ? 'checked' : ''}>${esc(p.name)}</label>`).join('')}</div></fieldset>
+      <div class="field"><label for="evDate">Day</label><input id="evDate" name="date" type="date" value="${dayKey(e.start)}" required></div>
+      <label class="check"><input type="checkbox" name="allDay" data-action="all-day" ${e.allDay ? 'checked' : ''}> All day</label>
+      <div class="two" id="evTimes" ${e.allDay ? 'hidden' : ''}>
+        <div class="field"><label for="evFrom">Starts</label><input id="evFrom" name="from" type="time" value="${e.allDay ? '09:00' : timeValue(e.start)}"></div>
+        <div class="field"><label for="evTo">Ends</label><input id="evTo" name="to" type="time" value="${e.allDay ? '10:00' : timeValue(e.end)}"></div>
+      </div>
+      <div class="field"><label for="evRepeat">Repeats</label>
+        <select id="evRepeat" name="repeat"><option value="">Doesn’t repeat</option>${Object.entries(REPEATS).map(([k, l]) => `<option value="${k}" ${e.repeat === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div class="field"><label for="evUntil">Stop repeating after (optional)</label><input id="evUntil" name="until" type="date" value="${e.repeatUntil ? dayKey(e.repeatUntil) : ''}"></div>
+      <div class="field"><label for="evPlace">Where</label><input id="evPlace" name="location" value="${esc(e.location || '')}" maxlength="120" autocomplete="off"></div>
+      <div class="field"><label for="evNotes">Notes</label><textarea id="evNotes" name="notes" rows="2" maxlength="2000">${esc(e.notes || '')}</textarea></div>
+      <div class="row end"><button type="button" class="btn ghost" data-action="close">Cancel</button><button class="btn primary" type="submit">Save</button></div>
+    </form>`);
+}
+
+function saveEvent(form) {
+  const e = store.state.events.find((x) => x.id === form.dataset.id);
+  const f = form.elements;
+  if (!e) { forceCloseSheet(); toast('That event has gone', 'Someone else deleted it.'); return; }
+  const who = [...form.querySelectorAll('[name=who]:checked')].map((x) => x.value);
+  if (!who.length) { toast('Pick at least one person'); return; }
+  const shown = occurrenceAt(e, +form.dataset.at);
+  const allDay = f.allDay.checked;
+  let start = fromInputs(f.date.value, allDay ? '00:00' : f.from.value || '09:00');
+  let end;
+  if (allDay) {
+    const days = e.allDay ? Math.max(1, Math.round((shown.end - shown.start) / DAY)) : 1;
+    end = addDays(start, days);
+  } else {
+    end = fromInputs(f.date.value, f.to.value || '10:00');
+    // Ends before it starts: it runs past midnight.
+    if (end <= start) end = addDays(end, 1);
+  }
+  const repeat = f.repeat.value || null;
+  snapshot();
+  // They were looking at one date of a series, so shift the first one by the same number of days.
+  if (e.repeat && repeat && shown.start !== e.start) {
+    const back = Math.round((startOfDay(shown.start) - startOfDay(e.start)) / DAY);
+    start = addDays(start, -back); end = addDays(end, -back);
+  }
+  Object.assign(e, {
+    title: f.title.value.trim(), people: who.length === store.state.people.length && who.length > 1 ? ['all'] : who, start, end, allDay,
+    location: f.location.value.trim(), notes: f.notes.value.trim(), repeat,
+    repeatUntil: repeat && f.until.value ? addDays(fromInputs(f.until.value), 1) - 1 : null, skips: repeat ? e.skips || [] : [],
+  });
+  store.save(); forceCloseSheet(); render();
+  toast('Saved', `${e.title} · ${whoLabel(e)}`, { undo: true });
 }
 
 const EXAMPLE_EMAIL = `---------- Forwarded message ---------
@@ -668,7 +807,7 @@ function emailSheet(prefill = '') {
       </div>
       <div id="emailPreview"></div>
     </form>
-    <p class="hint">Later, everyone will have their own Family OS email address to forward things to, so there’s no copying and pasting.</p>`);
+    <p class="hint">It reads the first date it finds, so check it before adding.</p>`);
 }
 
 let pendingEmailEvent = null;
@@ -730,6 +869,7 @@ function personSheet(id) {
         <button type="button" class="btn ghost" data-action="close">Cancel</button>
         <button class="btn primary" type="submit">Save</button>
       </div>
+      ${!isDemo() && isOwner() && p.userId && p.id !== store.state.myPersonId ? `<p class="hint">Can’t get in? <button type="button" class="link" data-action="reset-member" data-id="${p.id}">Reset their password</button></p>` : ''}
     </form>`);
 }
 
@@ -767,10 +907,10 @@ function handleInput(text, source = 'text') {
       toast('That’s already in the calendar', `${dupe.title} · ${whoLabel(dupe)} · ${eventWhen(dupe, t)}`);
       return true;
     }
-    const ev = { id: uid(), title: r.title, people: r.people, start: r.start, end: r.end, allDay: r.allDay, source, createdBy: store.state.meId };
-    store.state.events.push(ev);
+    const ev = { id: uid(), title: r.title, people: r.people, start: r.start, end: r.end, allDay: r.allDay, source, createdBy: store.state.meId, repeat: r.repeat || null, repeatUntil: r.repeatUntil || null, skips: [] };
+    store.state.events.push(ev, ...(r.more || []).map((x) => ({ ...ev, id: uid(), ...x })));
     store.save();
-    toast(`Added to the calendar: ${r.title}`, `${whoLabel(ev)} · ${eventWhen(ev, t)}`, { undo: true });
+    toast(`Added to the calendar: ${r.title}`, `${whoLabel(ev)} · ${eventWhen(ev, t)}${ev.repeat ? ` · ${REPEATS[ev.repeat].toLowerCase()}` : ''}`, { undo: true });
     render();
     return true;
   }
@@ -885,7 +1025,8 @@ function speakRundown() {
 
 // ---------- Notifications ----------
 async function notifyNew() {
-  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  // Online, real notifications come from the server, so don't send each one twice.
+  if (!isDemo() || !('Notification' in window) || Notification.permission !== 'granted') return;
   const s = store.state.settings;
   s.notifiedIds = s.notifiedIds || [];
   const id = store.state.meId;
@@ -976,7 +1117,17 @@ function onClick(ev) {
       render();
       break;
     }
-    case 'open-event': eventSheet(id); break;
+    case 'open-event': eventSheet(id, +el.dataset.at); break;
+    case 'edit-event': editEventSheet(id, +el.dataset.at); break;
+    case 'all-day': $('#evTimes').hidden = el.checked; break;
+    case 'skip-event': {
+      const e = store.state.events.find((x) => x.id === id);
+      if (!e) break;
+      snapshot();
+      e.skips = [...(e.skips || []), el.dataset.key];
+      store.save(); forceCloseSheet(); render(); toast('Deleted just that one', '', { undo: true });
+      break;
+    }
     case 'delete-event':
       snapshot();
       store.state.events = store.state.events.filter((e) => e.id !== id);
@@ -1006,6 +1157,14 @@ function onClick(ev) {
       break;
     }
 
+    case 'reset-member':
+      if (!confirm(`Give ${nameOf(id)} a temporary password? Their old one stops working.`)) break;
+      backend.resetMember(id).then((pw) => openSheet(`<h2>Temporary password</h2>
+        <p class="sub">Give this to ${esc(nameOf(id))}. They sign in with it, then change it in Settings. It’s only shown once.</p>
+        <p class="code" style="user-select:all">${esc(pw)}</p>
+        <div class="row end"><button class="btn primary" data-action="close">Done</button></div>`))
+        .catch((e) => toast('Couldn’t reset it', e.message));
+      break;
     case 'add-person': personSheet(null); break;
     case 'edit-person': personSheet(id); break;
     case 'swatch':
@@ -1018,7 +1177,7 @@ function onClick(ev) {
     case 'delete-person': {
       if (id === store.state.myPersonId) { toast('That’s you', 'To leave the family, use Settings.'); break; }
       if (store.person(id)?.userId) { toast(`${nameOf(id)} has an account`, 'They need to leave the family themselves first.'); break; }
-      if (!confirm(`Remove ${nameOf(id)} from Family OS? Their messages will go too.`)) break;
+      if (!confirm(`Remove ${nameOf(id)} from Family OS? Messages to and from them will go too.`)) break;
       snapshot();
       store.state.people = store.state.people.filter((p) => p.id !== id);
       store.state.relays = store.state.relays.filter((r) => r.to !== id && r.from !== id);
@@ -1029,6 +1188,38 @@ function onClick(ev) {
       store.save(); forceCloseSheet(); render(); toast('Removed', '', { undo: true });
       break;
     }
+
+    case 'push-on':
+      ui.push = 'busy'; render();
+      // Ask first, straight from the tap: iPhones ignore the question otherwise.
+      Notification.requestPermission().then(async (p) => {
+        if (p !== 'granted') { ui.push = 'off'; render(); toast('Notifications are off', 'You can turn them on any time.'); return; }
+        await backend.enablePush();
+        ui.push = 'on'; render();
+        await backend.testPush();
+        toast('Notifications are on', 'A test one is on its way.');
+      }).catch(async (e) => { ui.push = await backend.pushOn().catch(() => false) ? 'on' : 'off'; render(); toast('That didn’t work', e.message); });
+      break;
+    case 'push-off':
+      backend.disablePush().then(() => { ui.push = 'off'; render(); toast('Notifications are off on this phone'); }).catch((e) => toast('Couldn’t turn them off', e.message));
+      break;
+    case 'push-test':
+      backend.testPush().then(() => toast('Sent', 'It should appear in a few seconds.')).catch((e) => toast('That didn’t work', e.message));
+      break;
+    case 'cal-link-on':
+      backend.setCalendarLink(true).then((x) => { ui.calLink = x; render(); }).catch((e) => toast('Couldn’t make a link', e.message));
+      break;
+    case 'cal-link-off':
+      if (!confirm('Switch the link off? Calendars using it will stop updating.')) break;
+      backend.setCalendarLink(false).then(() => { ui.calLink = null; render(); toast('Link switched off'); }).catch((e) => toast('Couldn’t switch it off', e.message));
+      break;
+    case 'cal-link-copy':
+      navigator.clipboard?.writeText(ui.calLink).then(() => toast('Link copied')).catch(() => prompt('Copy this link', ui.calLink));
+      break;
+    case 'remove-server-key':
+      if (!confirm('Switch AI off for the whole family? The key is deleted from the server.')) break;
+      saveServerKey('').then(() => { render(); toast('AI is off', 'The simple rules still work.'); }).catch((e) => toast('Couldn’t switch it off', e.message));
+      break;
 
     case 'notify':
       Notification.requestPermission().then(() => { render(); notifyNew(); });
@@ -1068,9 +1259,8 @@ function onClick(ev) {
     case 'ask-suggest': runAsk(el.dataset.text); break;
     case 'clear-chat':
       if (!confirm('Clear your conversation with the assistant? Anything it added or remembered stays.')) break;
-      store.state.chat = [];
-      backend.clearChat?.();
-      store.save(); render();
+      Promise.resolve(backend.clearChat?.()).then(() => { store.state.chat = []; store.save(); render(); })
+        .catch((e) => toast('Couldn’t clear it', e.message));
       break;
     case 'ai-rundown': makeAiRundown(); break;
 
@@ -1088,7 +1278,7 @@ function onClick(ev) {
       break;
     case 'copy-invite': {
       const code = store.state.family.inviteCode;
-      const text = `Join our family on Family OS: ${location.origin + location.pathname} and use the code ${code}`;
+      const text = `Join our family on Family OS: ${location.origin + location.pathname}${isDemo() ? ` and use the code ${code}` : `#join=${code}`}`;
       if (navigator.share) navigator.share({ title: 'Family OS', text }).catch(() => {});
       else navigator.clipboard?.writeText(text).then(() => toast('Copied', code)).catch(() => toast('Your invite code', code));
       break;
@@ -1104,14 +1294,24 @@ function onClick(ev) {
       textSheet({ title: 'Your name', form: 'account', label: 'Name', value: store.state.user?.name || me().name });
       break;
     case 'change-password':
-      textSheet({ title: 'Change password', sub: 'At least 8 characters.', form: 'password', label: 'New password', type: 'password', button: 'Change it' });
+      textSheet({
+        title: store.state.user.provider === 'email' ? 'Change password' : 'Add a password', sub: 'At least 8 characters. Other phones signed in as you are signed out.', form: 'password', label: 'New password', type: 'password', button: 'Save it',
+        before: !isDemo() && store.state.user.provider === 'email' ? '<div class="field"><label for="tsCurrent">Current password</label><input id="tsCurrent" name="current" type="password" autocomplete="current-password" required></div>' : '',
+      });
       break;
     case 'sign-out':
-      backend.signOut().then(() => location.reload());
+      (async () => {
+        await backend.disablePush?.().catch(() => {});
+        if (await backend.signOut() === false) {
+          if (!confirm('Some changes haven’t been sent yet because there’s no signal. Sign out and lose them?')) return;
+          await backend.signOut({ force: true });
+        }
+        location.reload();
+      })().catch((e) => toast('Couldn’t sign out', e.message));
       break;
     case 'leave-family':
       if (!confirm(`Leave ${store.state.family.name}? You can join again with the invite code.`)) break;
-      backend.leaveFamily().then(() => location.reload());
+      backend.leaveFamily().then(() => location.reload()).catch((e) => toast('Couldn’t leave', e.message));
       break;
     case 'delete-account':
       if (!confirm('Delete your account for good? Your login, private memories and assistant chats are removed. Shared family things stay.')) break;
@@ -1153,6 +1353,8 @@ function onSubmit(ev) {
     snapshot(); answer(form.dataset.id, val); render();
     toast(`Sent to ${nameOf(r.from)}`, `“${val}”`, { undo: true });
   }
+
+  if (kind === 'event') { saveEvent(form); return; }
 
   if (kind === 'email') {
     emailPreview(form.email.value);
@@ -1201,7 +1403,7 @@ function onSubmitMore(form, kind) {
       .catch((e) => toast('Couldn’t save', e.message));
   }
   if (kind === 'password') {
-    backend.updatePassword(form.value.value).then(() => { forceCloseSheet(); toast('Password changed'); })
+    backend.updatePassword(form.value.value, form.current?.value).then(() => { forceCloseSheet(); toast('Password changed'); })
       .catch((e) => toast('Couldn’t change it', e.message));
   }
   if (kind === 'key') {
@@ -1212,6 +1414,14 @@ function onSubmitMore(form, kind) {
     render();
     toast('Key saved on this device', 'Testing it now…');
     testAI().then(() => toast('The AI is working', 'Try the Ask tab.')).catch((e) => toast('The key was saved, but the AI didn’t answer', e.message));
+  }
+  if (kind === 'server-key') {
+    const key = form.key.value.trim();
+    if (!key) return;
+    toast('Checking the key…');
+    saveServerKey(key).then(() => { render(); return testAI(); })
+      .then(() => toast('AI is on for the whole family', 'Try the Ask tab.')).catch((e) => toast('Something’s not right yet', e.message));
+    return;
   }
   if (kind === 'model') {
     const m = form.model.value.trim();
@@ -1245,6 +1455,9 @@ function route() {
   if (ui.tab !== 'ask') window.scrollTo(0, 0);
 }
 
+// Redrawing the screen would throw away what they're typing.
+const isTyping = () => !$('#sheet').hidden || !!document.activeElement?.matches('#view input:not([type=checkbox]), #view textarea, #view select');
+
 let booting = false;
 let running = false;
 
@@ -1255,8 +1468,8 @@ async function boot() {
     let user = await backend.getUser();
     // ?demo opens straight into the made-up family, no typing (used by the showcase page).
     const params = new URLSearchParams(location.search);
-    if (params.has('demo') && backend.isDemo) user = await startDemo(user, params.get('as'));
-    if (!user) { showSignIn(backend, { onSignedIn: () => { booting = false; boot(); } }); return; }
+    if (params.has('demo') && isDemo()) user = await startDemo(user, params.get('as'));
+    if (!user) { showSignIn(backend, { mode: inviteFromLink() ? 'signup' : 'signin', onSignedIn: () => { booting = false; boot(); } }); return; }
     showLoading();
     const loaded = await backend.loadFamily();
     const again = () => { booting = false; boot(); };
@@ -1270,22 +1483,36 @@ async function boot() {
     tick();
     route();
 
+    if (!isDemo()) {
+      ui.net = { online: !loaded.offline, pending: false };
+      checkServerAI().then((on) => { if (on) render(); });
+      if (canPush()) backend.pushOn().then((on) => { ui.push = on ? 'on' : 'off'; if (ui.tab === 'settings') render(); }).catch(() => { ui.push = 'off'; });
+    }
+    backend.onStatus?.((net) => {
+      const changed = net.online !== ui.net.online || (net.pending !== ui.net.pending && (!net.online || ui.tab === 'settings'));
+      ui.net = net;
+      if (net.refused) toast('A change couldn’t be saved', 'Family OS put it back how it was.');
+      if (changed && !isTyping()) render();
+    });
     backend.subscribe((fresh) => {
       if (!fresh?.family) return;
+      rebaseUndo(store.state, { ...store.state, ...fresh });
       store.applyRemote(fresh);
       tick();
-      if (!$('#sheet').hidden || document.activeElement?.matches('input, textarea, select')) return;
-      render();
-    });
+      if (!isTyping()) render();
+    }, store.state);
 
     // Keep the world moving while the app is open.
-    setInterval(() => { if (tick()) render(); notifyNew(); }, 30e3);
+    setInterval(() => { if (tick() && !isTyping()) render(); notifyNew(); }, 30e3);
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && store.state?.meId) { tick(); render(); notifyNew(); }
+      if (document.visibilityState !== 'visible' || !store.state?.meId) return;
+      // Phones freeze apps in the background, so catch up before showing anything old.
+      if (backend.refresh) backend.refresh().then(() => { if (!isTyping()) render(); });
+      else { tick(); render(); notifyNew(); }
     });
   } catch (e) {
     console.error(e);
-    showLoading(`Something went wrong: ${e.message}. Try reloading.`);
+    showLoading(`Something went wrong: ${e.message}`, { retry: true });
   } finally {
     booting = false;
   }
@@ -1301,7 +1528,7 @@ async function startDemo(user, as) {
   const want = loaded.people.some((p) => p.id === as) ? as : 'mum';
   if (!loaded.personId) await backend.claimPerson(want);
   else if (as && as !== loaded.personId && loaded.people.some((p) => p.id === as)) await backend.claimPerson(as);
-  history.replaceState(null, '', location.pathname + location.hash);
+  history.replaceState(null, '', `${location.pathname}${hasOnline ? '?demo' : ''}${location.hash}`);
   return user;
 }
 
@@ -1332,11 +1559,24 @@ async function start() {
   if (new URLSearchParams(location.search).has('embed')) document.body.classList.add('embed');
 
   showLoading('Opening Family OS…');
-  backend = await pickBackend();
+  const join = location.hash.match(/^#join=([\w-]{4,40})/);
+  if (join) {
+    sessionStorage.setItem('familyos.join', join[1].toUpperCase());
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+  try {
+    backend = await pickBackend({ demo: new URLSearchParams(location.search).has('demo') });
+  } catch (e) {
+    console.error(e);
+    showLoading('Couldn’t open Family OS. Check your signal.', { retry: true });
+    return;
+  }
   store.init(backend);
   backend.onAuthChange((event) => {
     if (event === 'SIGNED_OUT' && running) location.reload();
-    else if (!running) boot();
+    else if (!running && isDemo()) boot();
+    // Signing in with a password carries on by itself; coming back from Google needs this.
+    else if (!running && event === 'SIGNED_IN' && !$('#authForm')) boot();
   });
   await boot();
 

@@ -7,11 +7,13 @@
 
 import { store, uid } from './store.js';
 import { startOfDay } from './parser.js';
+import { occurrencesIn } from './shared/recur.js';
 
 const MIN = 60e3;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
-const CHASE_GAP = 3 * HOUR; // how long before an unfinished reminder is raised again
+// How long before an unfinished reminder is raised again: three hours at first, then daily.
+const chaseGap = (chases) => (chases < 3 ? 3 * HOUR : 20 * HOUR);
 
 // ---------- Clock ----------
 // The settings let you "pretend it's" another time to try the prototype out.
@@ -76,9 +78,8 @@ export function isFor(e, personId) {
 }
 
 export function eventsFor(personId, from, to) {
-  return store.state.events
-    .filter((e) => (personId === 'all' ? true : isFor(e, personId)) && e.end > from && e.start < to)
-    .sort((a, b) => a.start - b.start);
+  // Repeating events come back once for each time they happen.
+  return occurrencesIn(store.state.events.filter((e) => personId === 'all' || isFor(e, personId)), from, to);
 }
 
 export function whoLabel(e) {
@@ -92,8 +93,8 @@ export function whoLabel(e) {
 export function nextGoodMoment(personId, after) {
   const person = store.person(personId);
   const windows = person?.goodTimes?.length ? person.goodTimes : [[8 * 60, 20 * 60]];
-  const busy = store.state.events.filter((e) => !e.allDay && isFor(e, personId));
   const t0 = Math.ceil(after / (5 * MIN)) * 5 * MIN;
+  const busy = eventsFor(personId, t0 - DAY, t0 + 9 * DAY).filter((e) => !e.allDay);
 
   for (let d = 0; d < 8; d++) {
     const dayStart = startOfDay(t0) + d * DAY;
@@ -113,8 +114,8 @@ export function nextGoodMoment(personId, after) {
 }
 
 export function whyThisMoment(personId, at) {
-  const before = store.state.events
-    .filter((e) => !e.allDay && isFor(e, personId) && e.end <= at && at - e.end <= 45 * MIN)
+  const before = eventsFor(personId, at - DAY, at + MIN)
+    .filter((e) => !e.allDay && e.end <= at && at - e.end <= 45 * MIN)
     .sort((a, b) => b.end - a.end)[0];
   if (before) return `after ${before.title.toLowerCase()}`;
   return 'at a time that’s usually free';
@@ -161,7 +162,7 @@ export function tick() {
     if (r.status === 'delivered' && r.kind === 'remind') {
       let guard = 0;
       while (guard++ < 10) {
-        const next = nextGoodMoment(r.to, (r.lastNudgedAt || r.deliveredAt) + CHASE_GAP);
+        const next = nextGoodMoment(r.to, (r.lastNudgedAt || r.deliveredAt) + chaseGap(r.chases));
         if (t < next) break;
         r.chases += 1;
         r.lastNudgedAt = next;
@@ -266,15 +267,15 @@ export function nudgesFor(personId, ref = now()) {
     const withWho = others.length ? ` with ${others.join(' & ')}` : '';
     if (e.allDay) {
       const diff = Math.round((startOfDay(e.start) - startOfDay(ref)) / DAY);
-      if (diff <= 1) out.push({ id: `ev-${e.id}-${diff}`, icon: 'calendar', title: `${fmtDay(e.start, ref)}: ${e.title}`, detail: whoLabel(e), at: e.start, tone: diff === 0 ? 'now' : 'soon' });
+      if (diff <= 1) out.push({ id: `ev-${e.id}-${e.start}-${diff}`, icon: 'calendar', title: `${fmtDay(e.start, ref)}: ${e.title}`, detail: whoLabel(e), at: e.start, tone: diff === 0 ? 'now' : 'soon' });
       continue;
     }
     if (e.start <= ref && e.end > ref) {
-      out.push({ id: `ev-${e.id}-now`, icon: 'clock', title: `Now: ${e.title}`, detail: `Until ${fmtTime(e.end)}${withWho}`, at: e.start, tone: 'now' });
+      out.push({ id: `ev-${e.id}-${e.start}-now`, icon: 'clock', title: `Now: ${e.title}`, detail: `Until ${fmtTime(e.end)}${withWho}`, at: e.start, tone: 'now' });
     } else if (until <= 3 * HOUR) {
-      out.push({ id: `ev-${e.id}-3h`, icon: 'clock', title: `${e.title} ${fmtIn(e.start, ref)}`, detail: `${fmtTime(e.start)}${withWho}`, at: e.start, tone: 'now' });
+      out.push({ id: `ev-${e.id}-${e.start}-3h`, icon: 'clock', title: `${e.title} ${fmtIn(e.start, ref)}`, detail: `${fmtTime(e.start)}${withWho}`, at: e.start, tone: 'now' });
     } else if (startOfDay(e.start) === startOfDay(ref)) {
-      out.push({ id: `ev-${e.id}-today`, icon: 'calendar', title: `Later today: ${e.title}`, detail: `${fmtTime(e.start)}${withWho}`, at: e.start, tone: 'soon' });
+      out.push({ id: `ev-${e.id}-${e.start}-today`, icon: 'calendar', title: `Later today: ${e.title}`, detail: `${fmtTime(e.start)}${withWho}`, at: e.start, tone: 'soon' });
     } else {
       out.push({ id: `ev-${e.id}-${startOfDay(e.start)}`, icon: 'calendar', title: `${fmtDay(e.start, ref)}: ${e.title}`, detail: `${fmtTime(e.start)}${withWho}`, at: e.start, tone: 'later' });
     }
@@ -287,7 +288,7 @@ export function nudgesFor(personId, ref = now()) {
       .filter((e) => !e.allDay && !e.people.includes('all') && e.people.every((p) => kids.includes(p)));
     for (const e of kidOnly) {
       const who = e.people.map(nameOf).join(' & ');
-      out.push({ id: `kid-${e.id}`, icon: 'car', title: `${who}: ${e.title}, ${eventWhen(e, ref).replace(/^(Today|Tomorrow), /, (m, d) => d.toLowerCase() + ' at ')}`, detail: `Does ${who} need a lift? Tap to see the calendar.`, at: e.start, tone: 'later', link: 'calendar' });
+      out.push({ id: `kid-${e.id}-${e.start}`, icon: 'car', title: `${who}: ${e.title}, ${eventWhen(e, ref).replace(/^(Today|Tomorrow), /, (m, d) => d.toLowerCase() + ' at ')}`, detail: `Does ${who} need a lift? Tap to see the calendar.`, at: e.start, tone: 'later', link: 'calendar' });
     }
   }
 

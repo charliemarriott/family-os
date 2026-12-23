@@ -1,15 +1,16 @@
 // Family OS service worker: keeps a copy of the app on the phone so it opens
-// instantly and still works with no signal. Bump VERSION when files change.
-const VERSION = 'familyos-v3';
+// with no signal, and shows notifications. Bump VERSION when files change.
+const VERSION = 'familyos-v5';
 const FILES = [
   './app.html', './css/app.css',
-  './js/app.js', './js/brain.js', './js/parser.js', './js/store.js', './js/ui.js', './js/auth.js', './js/ai.js', './js/config.js',
-  './js/home.js', './js/backend/index.js', './js/backend/local.js',
+  './js/app.js', './js/brain.js', './js/parser.js', './js/store.js', './js/ui.js', './js/auth.js', './js/ai.js', './js/home.js',
+  './js/shared/recur.js', './js/shared/ics.js',
+  './js/backend/index.js', './js/backend/local.js', './js/backend/online.js', './js/backend/sync.js',
   './manifest.webmanifest', './icons/favicon.svg', './icons/icon-192.png', './icons/apple-touch-icon.png',
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -20,26 +21,42 @@ self.addEventListener('activate', (e) => {
   );
 });
 
-// Network first, so updates show up straight away; the saved copy is the fallback.
+// Network first, so updates show up straight away. The saved copy is used with
+// no signal, or if the network hasn't answered in four seconds.
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
-  e.respondWith(
-    fetch(e.request)
-      .then((res) => {
-        const copy = res.clone();
-        caches.open(VERSION).then((c) => c.put(e.request, copy));
-        return res;
-      })
-      .catch(() => caches.match(e.request, { ignoreSearch: true }).then((r) => r || caches.match('./app.html')))
-  );
+  if (new URL(e.request.url).pathname.startsWith('/api/')) return; // family data has its own copy, in js/backend/online.js
+  const saved = () => caches.match(e.request, { ignoreSearch: true });
+  const network = fetch(e.request).then((res) => {
+    if (res.ok && res.type === 'basic') {
+      const copy = res.clone();
+      e.waitUntil(caches.open(VERSION).then((c) => c.put(new URL(e.request.url).pathname, copy)));
+    }
+    return res;
+  });
+  const slow = new Promise((resolve) => setTimeout(async () => { const s = await saved(); if (s) resolve(s); }, 4000));
+  e.respondWith(Promise.race([network, slow]).catch(async () => (await saved())
+    || (e.request.mode === 'navigate' && await caches.match('./app.html')) || Response.error()));
+});
+
+// iPhones insist that every push shows something, so there's always a fallback.
+self.addEventListener('push', (e) => {
+  let d = {};
+  try { d = e.data.json(); } catch { /* use the fallback */ }
+  e.waitUntil(self.registration.showNotification(d.title || 'Family OS', {
+    body: d.body || 'Something new for you.', icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', tag: d.tag, data: { url: d.url || 'today' },
+  }));
 });
 
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
+  const page = `./app.html#${/^[a-z&]+$/.test(e.notification.data?.url || '') ? e.notification.data.url : 'today'}`;
   e.waitUntil(
-    self.clients.matchAll({ type: 'window' }).then((list) => {
-      const open = list.find((c) => 'focus' in c);
-      return open ? open.focus() : self.clients.openWindow('./app.html#today');
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (list) => {
+      const open = list.find((c) => new URL(c.url).pathname.endsWith('/app.html') && !c.url.includes('demo'));
+      if (!open) return self.clients.openWindow(page);
+      await open.focus();
+      return open.navigate(page).catch(() => {});
     })
   );
 });

@@ -2,6 +2,7 @@
 // panels and the little message at the bottom).
 
 import { store } from './store.js';
+import { canon } from './backend/sync.js';
 
 export const $ = (sel, el = document) => el.querySelector(sel);
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -77,6 +78,21 @@ export function forceCloseSheet() {
 // ---------- Undo ----------
 let undoSnap = null;
 export function markUndo(snap = store.snapshot()) { undoSnap = snap; }
+// Someone else changed something while Undo was showing. Put their change into
+// the saved copy too, so undoing our own change doesn't also undo theirs.
+export function rebaseUndo(before, after) {
+  if (!undoSnap) return;
+  const snap = JSON.parse(undoSnap);
+  for (const t of ['people', 'events', 'relays', 'memories', 'items']) {
+    const was = new Map(before[t].map((x) => [x.id, canon(x)]));
+    const is = new Map(after[t].map((x) => [x.id, x]));
+    const rows = new Map(snap[t].map((x) => [x.id, x]));
+    for (const [id, row] of is) if (was.get(id) !== canon(row)) rows.set(id, row);
+    for (const id of was.keys()) if (!is.has(id)) rows.delete(id);
+    snap[t] = [...rows.values()];
+  }
+  undoSnap = JSON.stringify(snap);
+}
 export function takeUndo() { const s = undoSnap; undoSnap = null; return s; }
 
 // ---------- Toast ----------

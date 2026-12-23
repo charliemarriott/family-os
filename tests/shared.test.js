@@ -1,0 +1,134 @@
+// Dates, repeating events, calendar files, syncing, planning and encryption.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createDecipheriv, createECDH, hkdfSync, randomBytes } from 'node:crypto';
+import { occurrences, occurrencesIn, wall, fromWall, dayKey, dayStart } from '../js/shared/recur.js';
+import { buildIcs, readRule } from '../js/shared/ics.js';
+import { diff, merge, byId } from '../js/backend/sync.js';
+import { planFamily, nextWake, isGoodTime } from '../server/plan.js';
+import { encrypt, allowedEndpoint, makeVapidKeys, vapidHeader } from '../server/webpush.js';
+
+const TZ = 'Europe/London';
+const HOUR = 3600e3; const DAY = 24 * HOUR;
+const at = (y, mo, d, h = 0, mi = 0) => fromWall(y, mo - 1, d, h, mi, TZ);
+const ev = (start, hours, extra = {}) => ({ id: 'e1', title: 'Swimming', people: ['sam'], start, end: start + hours * HOUR, allDay: false, skips: [], ...extra });
+const days = (list) => list.map((e) => dayKey(e.start, TZ));
+
+test('UK wall clock, winter and summer', () => {
+  assert.equal(at(2026, 1, 10, 9), Date.UTC(2026, 0, 10, 9));
+  assert.equal(at(2026, 7, 10, 9), Date.UTC(2026, 6, 10, 8));
+  assert.equal(wall(Date.UTC(2026, 6, 10, 23, 30), TZ).d, 11);
+  assert.equal(dayStart(at(2026, 3, 29, 12), TZ, 1) - dayStart(at(2026, 3, 29, 12), TZ), 23 * HOUR); // clocks go forward
+});
+
+test('a weekly event stays at the same time when the clocks change', () => {
+  const list = occurrences(ev(at(2026, 3, 23, 16, 30), 1, { repeat: 'week' }), at(2026, 3, 20), at(2026, 4, 10), TZ);
+  assert.deepEqual(list.map((e) => [dayKey(e.start, TZ), wall(e.start, TZ).h]), [['2026-03-23', 16], ['2026-03-30', 16], ['2026-04-06', 16]]);
+});
+
+test('month ends, leap days, weekdays, skips and end dates', () => {
+  assert.deepEqual(days(occurrences(ev(at(2026, 1, 31, 9), 1, { repeat: 'month' }), at(2026, 1, 1), at(2026, 5, 1), TZ)), ['2026-01-31', '2026-02-28', '2026-03-31', '2026-04-30']);
+  assert.deepEqual(days(occurrences(ev(at(2024, 2, 29, 9), 1, { repeat: 'year' }), at(2027, 1, 1), at(2029, 1, 1), TZ)), ['2027-02-28', '2028-02-29']);
+  assert.deepEqual(days(occurrences(ev(at(2026, 5, 7, 9), 1, { repeat: 'weekday' }), at(2026, 5, 7), at(2026, 5, 13), TZ)), ['2026-05-07', '2026-05-08', '2026-05-11', '2026-05-12']);
+  assert.deepEqual(days(occurrences(ev(at(2026, 5, 7, 9), 1, { repeat: 'day', skips: ['2026-05-08'], repeatUntil: at(2026, 5, 9, 9) }), at(2026, 5, 1), at(2026, 6, 1), TZ)), ['2026-05-07', '2026-05-09']);
+});
+
+test('an old daily event is still found years later', () => {
+  assert.equal(occurrences(ev(at(2016, 1, 1, 9), 1, { repeat: 'day' }), at(2026, 6, 1), at(2026, 6, 4), TZ).length, 3);
+});
+
+test('calendar file', () => {
+  const ics = buildIcs({
+    name: 'Us, all', tz: TZ, who: () => 'Sam',
+    events: [ev(at(2026, 7, 1, 16, 30), 1, { repeat: 'week', skips: ['2026-07-08'], location: 'Pool; deep end\nLane 2' }), { ...ev(at(2026, 7, 5), 24), id: 'e2', title: 'x'.repeat(100), allDay: true }],
+  });
+  assert.match(ics, /DTSTART;TZID=Europe\/London:20260701T163000\r\n/);
+  assert.match(ics, /RRULE:FREQ=WEEKLY\r\n/);
+  assert.match(ics, /EXDATE;TZID=Europe\/London:20260708T163000/);
+  assert.match(ics, /LOCATION:Pool\\; deep end\\nLane 2/);
+  assert.match(ics, /DTSTART;VALUE=DATE:20260705\r\nDTEND;VALUE=DATE:20260706/);
+  assert.ok(ics.split('\r\n').every((l) => Buffer.byteLength(l) <= 75));
+  assert.equal(readRule('FREQ=WEEKLY;INTERVAL=2', at(2026, 7, 1)), 'fortnight');
+  assert.equal(readRule('FREQ=WEEKLY;COUNT=3', at(2026, 7, 1)), null);
+});
+
+test('syncing keeps both people’s changes', () => {
+  const m = (...rows) => byId(rows);
+  const base = m({ id: 'a', title: 'Tea', where: 'home' }, { id: 'b', title: 'Gone' }, { id: 'd', title: 'Mine to delete' });
+  const local = m({ id: 'a', title: 'Dinner', where: 'home' }, { id: 'b', title: 'Gone' }, { id: 'c', title: 'New' });
+  const d = diff(base, local);
+  assert.deepEqual(d.inserts.map((r) => r.id), ['c']);
+  assert.deepEqual(d.updates.map((u) => u.patch), [{ title: 'Dinner' }]);
+  assert.deepEqual(d.removes, ['d']);
+  const out = merge(base, local, m({ id: 'a', title: 'Tea', where: 'Gran’s' }, { id: 'd', title: 'Mine to delete' }, { id: 'e', title: 'Theirs' }));
+  assert.deepEqual([...out.values()], [{ id: 'a', title: 'Dinner', where: 'Gran’s' }, { id: 'e', title: 'Theirs' }, { id: 'c', title: 'New' }]);
+});
+
+const people = [
+  { id: 'jo', name: 'Jo', role: 'parent', goodTimes: [[1200, 1260]] },
+  { id: 'sam', name: 'Sam', role: 'child', goodTimes: [[960, 1080]] },
+];
+const members = [{ userId: 'u-jo', personId: 'jo', prefs: {} }, { userId: 'u-sam', personId: 'sam', prefs: {} }];
+const relay = (o) => ({ id: 'r1', from: 'jo', to: 'sam', kind: 'remind', text: 'to pack your kit', status: 'queued', deliverAt: null, deliveredAt: null, reply: null, repliedAt: null, chases: 0, lastNudgedAt: null, self: false, ...o });
+
+test('messages wait for the good moment, then go once', () => {
+  const r = relay({ deliverAt: at(2026, 5, 6, 16) });
+  assert.equal(planFamily({ people, events: [], relays: [r] }, members, at(2026, 5, 6, 15, 59)).pushes.length, 0);
+  const due = planFamily({ people, events: [], relays: [r] }, members, at(2026, 5, 6, 16));
+  assert.deepEqual(due.pushes.map((p) => [p.userId, p.key, p.title, p.body]), [['u-sam', 'relay-r1-0', 'Jo asked me to remind you', 'Pack your kit']]);
+  assert.equal(due.updates[0].patch.status, 'delivered');
+});
+
+test('events are announced an hour before, to parents too', () => {
+  const e = ev(at(2026, 5, 6, 12), 1);
+  const { pushes } = planFamily({ people, events: [e], relays: [] }, members, at(2026, 5, 6, 11, 1));
+  assert.deepEqual(pushes.map((p) => p.title).sort(), ['Sam: Swimming at 12pm', 'Swimming at 12pm']);
+  assert.equal(planFamily({ people, events: [e], relays: [] }, [{ ...members[1], prefs: { pushEvents: false } }], at(2026, 5, 6, 11, 1)).pushes.length, 0);
+});
+
+test('the next wake-up is exactly when something is due', () => {
+  const now = at(2026, 5, 6, 9);
+  const none = members.map((m) => ({ ...m, prefs: { pushRundown: false } }));
+  assert.equal(nextWake({ people, events: [], relays: [] }, none, now), null);
+  assert.equal(nextWake({ people, events: [], relays: [] }, members, now), at(2026, 5, 7, 7));
+  assert.equal(nextWake({ people, events: [ev(at(2026, 5, 6, 12), 1)], relays: [] }, members, now), at(2026, 5, 6, 11));
+  assert.equal(nextWake({ people, events: [], relays: [relay({ deliverAt: at(2026, 5, 6, 10, 15) })] }, none, now), at(2026, 5, 6, 10, 15));
+  const chase = nextWake({ people, events: [], relays: [relay({ status: 'delivered', lastNudgedAt: at(2026, 5, 6, 8) })] }, none, now);
+  assert.equal(chase, at(2026, 5, 6, 16)); // three hours on is 11am, but Sam's good time starts at 4
+});
+
+test('following the wake-ups through a week misses nothing', () => {
+  const events = [ev(at(2026, 3, 27, 16, 30), 1, { repeat: 'day' })]; // across a clock change
+  const from = at(2026, 3, 27, 0); const to = from + 7 * DAY;
+  const keys = (step) => { const seen = new Set(); for (let t = from; t && t < to; t = step(t)) planFamily({ people, events, relays: [] }, members, t).pushes.forEach((p) => seen.add(p.userId + p.key)); return [...seen].sort(); };
+  const everyMinute = keys((t) => t + 60e3);
+  const onlyWakes = keys((t) => nextWake({ people, events, relays: [] }, members, t));
+  assert.ok(everyMinute.length >= 28);
+  assert.deepEqual(onlyWakes, everyMinute);
+});
+
+test('good times avoid events', () => {
+  const t = at(2026, 5, 6, 16, 30);
+  assert.equal(isGoodTime(people[1], [], t, TZ), true);
+  assert.equal(isGoodTime(people[1], [ev(t, 1)], t, TZ), false);
+  assert.equal(occurrencesIn([], 0, 1, TZ).length, 0);
+});
+
+test('a phone can read an encrypted notification', async () => {
+  const phone = createECDH('prime256v1'); phone.generateKeys();
+  const auth = randomBytes(16);
+  const sealed = Buffer.from(await encrypt('{"title":"Hello é"}', { p256dh: phone.getPublicKey('base64url'), auth: auth.toString('base64url') }));
+  const salt = sealed.subarray(0, 16); const ours = sealed.subarray(21, 86); const data = sealed.subarray(86);
+  const ikm = Buffer.from(hkdfSync('sha256', phone.computeSecret(ours), auth, Buffer.concat([Buffer.from('WebPush: info\0'), phone.getPublicKey(), ours]), 32));
+  const d = createDecipheriv('aes-128-gcm', Buffer.from(hkdfSync('sha256', ikm, salt, 'Content-Encoding: aes128gcm\0', 16)), Buffer.from(hkdfSync('sha256', ikm, salt, 'Content-Encoding: nonce\0', 12)));
+  d.setAuthTag(data.subarray(-16));
+  const plain = Buffer.concat([d.update(data.subarray(0, -16)), d.final()]);
+  assert.equal(plain.toString(), '{"title":"Hello é"}\x02');
+  assert.match(await vapidHeader('https://web.push.apple.com/abc', { ...await makeVapidKeys(), subject: 'https://example.com' }), /^vapid t=[\w-]+\.[\w-]+\.[\w-]+, k=[\w-]{87}$/);
+});
+
+test('notifications only go to real notification services', () => {
+  assert.ok(allowedEndpoint('https://web.push.apple.com/x'));
+  assert.ok(allowedEndpoint('https://fcm.googleapis.com/fcm/send/x'));
+  for (const bad of ['http://web.push.apple.com/x', 'https://evil.com/push.apple.com', 'https://notpush.apple.com.evil.com/', 'https://169.254.169.254/', 'https://web.push.apple.com:8080/x', 'nope']) assert.equal(allowedEndpoint(bad), false, bad);
+});

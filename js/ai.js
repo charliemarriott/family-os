@@ -11,6 +11,7 @@
 import { store, uid } from './store.js';
 import { interpret, extractWhen, startOfDay, personByWord } from './parser.js';
 import { now, fmtTime, fmtDay, eventsFor, whoLabel, nameOf, createRelay, relayForSender } from './brain.js';
+import { REPEATS } from './shared/recur.js';
 import { homeContext, addShopping, setMeal, mealOn, starsThisWeek } from './home.js';
 
 const DAY = 864e5;
@@ -22,8 +23,20 @@ export const ownKey = {
   set: (k) => (k ? localStorage.setItem(KEY_STORE, k.trim()) : localStorage.removeItem(KEY_STORE)),
 };
 
+// Online, the server says whether an AI key has been added.
+let serverOn = false;
+export async function checkServerAI() {
+  if (!store.backend?.aiStatus) return false;
+  try { serverOn = await store.backend.aiStatus(); } catch { /* keep what we knew */ }
+  return serverOn;
+}
+export async function saveServerKey(key) {
+  serverOn = await store.backend.aiSetKey(key);
+  return serverOn;
+}
+
 export function aiMode() {
-  if (store.backend?.aiServer) return 'server';
+  if (store.backend?.aiServer) return serverOn ? 'server' : 'demo';
   if (ownKey.get()) return 'own-key';
   return 'demo';
 }
@@ -32,7 +45,7 @@ export function aiModeLabel(mode = aiMode()) {
   return {
     server: 'AI on: OpenRouter, through your Family OS server',
     'own-key': 'AI on: OpenRouter, with the key saved on this device',
-    demo: 'Demo brain: simple built-in rules, no AI yet',
+    demo: 'Simple built-in rules, no AI yet',
   }[mode];
 }
 
@@ -66,7 +79,7 @@ export function buildContext(personId = store.state.meId) {
   if (!evs.length) lines.push('- (empty)');
   for (const e of evs) {
     const when = e.allDay ? `${dayLabel(e.start)} all day` : `${dayLabel(e.start)} ${localStamp(e.start).slice(11)}-${localStamp(e.end).slice(11)}`;
-    lines.push(`- [${e.id}] ${when} | ${e.title} | ${e.people.join(', ')}${e.location ? ` | at ${e.location}` : ''}`);
+    lines.push(`- [${e.id}] ${when} | ${e.title} | ${e.people.join(', ')}${e.location ? ` | at ${e.location}` : ''}${e.repeat ? ` | repeats: ${REPEATS[e.repeat].toLowerCase()}` : ''}`);
   }
 
   const open = s.relays.filter((r) => (r.to === personId || r.from === personId) && r.status !== 'done');
@@ -93,7 +106,7 @@ Never invent events. Times are UK local time.
 You can take actions. Reply with ONLY a JSON object, no other text, in this shape:
 {"reply": "what you say to the person",
  "actions": [ ... zero or more of:
-   {"type": "add_event", "title": "Dentist", "people": ["harry"], "start": "YYYY-MM-DD HH:mm", "end": "YYYY-MM-DD HH:mm", "allDay": false, "location": ""},
+   {"type": "add_event", "title": "Dentist", "people": ["harry"], "start": "YYYY-MM-DD HH:mm", "end": "YYYY-MM-DD HH:mm", "allDay": false, "location": "", "repeat": null},
    {"type": "update_event", "id": "event id from the calendar", "title": "...", "start": "...", "end": "..."},
    {"type": "delete_event", "id": "event id"},
    {"type": "relay", "kind": "ask" | "remind" | "tell", "to": ["mum"], "text": "about the black tie (worded as the sender would say it after the verb)"},
@@ -102,6 +115,7 @@ You can take actions. Reply with ONLY a JSON object, no other text, in this shap
    {"type": "shopping", "items": ["Milk", "Eggs"]},
    {"type": "meal", "date": "YYYY-MM-DD", "title": "Chicken curry", "ingredients": ["Chicken", "Rice"]}
  ]}
+"repeat" is null, "day", "weekday", "week", "fortnight", "month" or "year". Changing or deleting a repeating event changes all of them, so say so.
 Use people ids exactly as given. "everyone" means use "all" in people for events.
 Only take actions the person clearly asked for, or obviously wants (for example "Harry's got a dentist appointment Thursday at 3" means add it).
 Use "remember" when they tell you a lasting fact (allergies, sizes, routines, preferences) or say "remember".
@@ -113,8 +127,13 @@ async function callModel(messages) {
   const mode = aiMode();
   const model = safeModel(store.state.prefs.aiModel);
   if (mode === 'server') {
-    const r = await store.backend.aiServer({ messages, model });
-    return r.text || '';
+    try {
+      const r = await store.backend.aiServer({ messages, model });
+      return r.text || '';
+    } catch (e) {
+      if (e.off) serverOn = false;
+      throw e;
+    }
   }
   const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST',
@@ -159,6 +178,7 @@ function validPeople(list) {
 export function applyActions(actions, source = 'ai') {
   const done = [];
   const s = store.state;
+  const t0 = now();
   for (const a of actions || []) {
     try {
       if (a.type === 'add_event') {
@@ -168,14 +188,19 @@ export function applyActions(actions, source = 'ai') {
         let end = parseStamp(a.end);
         if (allDay) end = startOfDay(start) + DAY;
         if (!end || end <= start) end = start + 3600e3;
-        const ev = { id: uid(), title: String(a.title).slice(0, 120), people: validPeople(a.people), start: allDay ? startOfDay(start) : start, end, allDay, location: a.location || '', source, createdBy: s.meId };
+        const ev = { id: uid(), title: String(a.title).slice(0, 120), people: validPeople(a.people), start: allDay ? startOfDay(start) : start, end, allDay, location: String(a.location || '').slice(0, 120), source, createdBy: s.meId, repeat: REPEATS[a.repeat] ? a.repeat : null, repeatUntil: null, skips: [] };
         s.events.push(ev);
-        done.push(`Added ${ev.title} (${whoLabel(ev)}, ${fmtDay(ev.start)}${allDay ? '' : ` ${fmtTime(ev.start)}`})`);
+        done.push(`Added ${ev.title} (${whoLabel(ev)}, ${fmtDay(ev.start)}${allDay ? '' : ` ${fmtTime(ev.start)}`}${ev.repeat ? `, ${REPEATS[ev.repeat].toLowerCase()}` : ''})`);
       } else if (a.type === 'update_event') {
         const ev = s.events.find((e) => e.id === a.id);
         if (!ev) continue;
         if (a.title) ev.title = String(a.title).slice(0, 120);
-        const st = parseStamp(a.start); const en = parseStamp(a.end);
+        let st = parseStamp(a.start); let en = parseStamp(a.end);
+        // The assistant sees one date of a repeating event, so move the whole series by the same amount.
+        if (st && ev.repeat) {
+          const seen = eventsFor('all', startOfDay(t0) - DAY, startOfDay(t0) + 21 * DAY).filter((x) => x.id === ev.id).sort((x, y) => Math.abs(x.start - st) - Math.abs(y.start - st))[0];
+          if (seen) { const shift = st - seen.start; if (en) en = ev.start + shift + (en - st); st = ev.start + shift; }
+        }
         if (st) { const len = ev.end - ev.start; ev.start = st; ev.end = en && en > st ? en : st + len; }
         if (a.people) ev.people = validPeople(a.people);
         done.push(`Updated ${ev.title} (${fmtDay(ev.start)} ${ev.allDay ? '' : fmtTime(ev.start)})`.trim());
@@ -275,7 +300,7 @@ function demoAnswer(text) {
     const when = lower.match(/^when(?:'s| is| are| does| do)?\s+(?:the\s+|my\s+|our\s+|[a-z]+'s\s+)?(.+?)\??$/);
     if (when) {
       const words = when[1].split(/\s+/).filter((w) => w.length > 2 && !s.people.some((p) => p.name.toLowerCase() === w));
-      const hit = s.events.filter((e) => e.end > t && words.some((w) => e.title.toLowerCase().includes(w))).sort((a, b) => a.start - b.start)[0];
+      const hit = eventsFor('all', t, t + 366 * DAY).filter((e) => words.some((w) => e.title.toLowerCase().includes(w))).sort((a, b) => a.start - b.start)[0];
       if (hit) return { reply: `${hit.title} is ${fmtDay(hit.start).toLowerCase() === 'today' ? 'today' : fmtDay(hit.start)}${hit.allDay ? '' : ` at ${fmtTime(hit.start)}`}, for ${whoLabel(hit)}.`, actions: [] };
       return { reply: 'I can’t find that in the calendar. If you tell me when it is, I’ll add it.', actions: [] };
     }
@@ -297,7 +322,7 @@ function demoAnswer(text) {
   const r = interpret(text, { people: s.people, meId: s.meId, now: t });
   if (r.type === 'event') {
     const pad2 = (ms) => localStamp(ms);
-    return { reply: 'Done, that’s in the calendar.', actions: [{ type: 'add_event', title: r.title, people: r.people, start: r.allDay ? pad2(r.start).slice(0, 10) : pad2(r.start), end: pad2(r.end), allDay: r.allDay }] };
+    return { reply: 'Done, that’s in the calendar.', actions: [{ type: 'add_event', title: r.title, people: r.people, start: r.allDay ? pad2(r.start).slice(0, 10) : pad2(r.start), end: pad2(r.end), allDay: r.allDay, repeat: r.repeat }] };
   }
   if (r.type === 'relay' && !r.self) {
     return { reply: 'Okay. I’ll pass that on at their next good moment.', actions: [{ type: 'relay', kind: r.kind, to: r.to, text: r.text }] };

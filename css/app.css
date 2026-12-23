@@ -694,3 +694,11 @@ body.embed .auth { padding-top: 50px; }
 .view > * { animation: rise .35s cubic-bezier(.2, .8, .2, 1) both; }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
 @media (prefers-reduced-motion: reduce) { .view > * { animation: none; } .bar-fill { transition: none; } }
+
+/* ---------- Changing an event ---------- */
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.two[hidden] { display: none; }
+.who-pick { border: 0; padding: 0; margin-inline: 0; min-width: 0; }
+.who-pick legend { font-size: 14px; color: var(--muted); padding: 0; margin-bottom: 6px; }
+.who-pick .chip { cursor: pointer; }
+.who-pick .chip input { accent-color: var(--accent); margin: 0; }

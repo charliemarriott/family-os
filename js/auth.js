@@ -33,16 +33,21 @@ function busy(form, on) {
 }
 
 // ---------- Sign in / sign up ----------
+// Invite links look like app.html#join=OTTER-ABCDE-FGHJK
+export const inviteFromLink = () => sessionStorage.getItem('familyos.join') || '';
+// The very first person gets a set-up link instead: app.html#join=SETUP-...
+const isSetup = () => inviteFromLink().startsWith('SETUP-');
+
 export function showSignIn(backend, { onSignedIn, mode = 'signin' }) {
   const isUp = mode === 'signup';
+  const online = !backend.isDemo;
+  const invite = inviteFromLink();
   show(`
     <h1>${isUp ? 'Create your account' : 'Welcome back'}</h1>
     <p class="sub">${isUp ? 'One place for the family’s calendar, messages and reminders.' : 'Sign in to see your family.'}</p>
 
-    <button class="btn google" data-auth="google" type="button">${I.google}Continue with Google</button>
-    ${backend.googleAvailable ? '' : '<p class="hint center">Google sign-in switches on when the online database is connected.</p>'}
-
-    <div class="or"><span>or with email</span></div>
+    ${backend.googleAvailable ? `<button class="btn google" data-auth="google" type="button">${I.google}Continue with Google</button>
+    <div class="or"><span>or with email</span></div>` : ''}
 
     <form id="authForm" class="auth-form" novalidate>
       ${isUp ? '<div class="field"><label for="aName">Your first name</label><input id="aName" name="name" autocomplete="given-name" required></div>' : ''}
@@ -50,6 +55,8 @@ export function showSignIn(backend, { onSignedIn, mode = 'signin' }) {
       <div class="field"><label for="aPw">Password</label><input id="aPw" name="password" type="password" autocomplete="${isUp ? 'new-password' : 'current-password'}" minlength="8" required>
         ${isUp ? '<p class="hint" style="margin:0">At least 8 characters.</p>' : ''}
       </div>
+      ${isUp && online ? `<div class="field"><label for="aCode">Family invite code</label><input id="aCode" name="code" value="${esc(invite)}" placeholder="e.g. OTTER-7KM3P-X9QRA" autocapitalize="characters" autocomplete="off">
+        <p class="hint" style="margin:0">${isSetup() ? 'This is your set-up code. You’ll start the family on the next page.' : 'Whoever set up the family can send you this.'}</p></div>` : ''}
       <p class="auth-error" id="authError" role="alert" hidden></p>
       <button class="btn primary wide" type="submit">${isUp ? 'Create account' : 'Sign in'}</button>
     </form>
@@ -59,6 +66,7 @@ export function showSignIn(backend, { onSignedIn, mode = 'signin' }) {
         ? '<button class="link" data-auth="to-signin" type="button">Already have an account? Sign in</button>'
         : `<button class="link" data-auth="to-signup" type="button">New here? Create an account</button>
            <button class="link" data-auth="forgot" type="button">Forgot password?</button>`}
+      ${online ? '<a class="link" href="app.html?demo">Just looking? Open the demo family</a>' : ''}
     </div>
 
     ${backend.isDemo ? `
@@ -80,9 +88,9 @@ export function showSignIn(backend, { onSignedIn, mode = 'signin' }) {
       try { await backend.signInWithGoogle(); } catch (e) { errorBox(e.message); }
     }
     if (a === 'forgot') {
-      const email = $('#aEmail').value.trim();
-      if (!email) { errorBox('Type your email above first, then tap “Forgot password?” again.'); return; }
-      try { await backend.resetPassword(email); errorBox(''); alert('Check your email for a link to set a new password.'); } catch (e) { errorBox(e.message); }
+      errorBox(online
+        ? 'Ask whoever set up the family. They open Family, tap your name, then “Reset their password”, and give you a temporary one.'
+        : 'In demo mode there’s no way to reset a password. Sign up again with another email.');
     }
   };
 
@@ -95,20 +103,33 @@ export function showSignIn(backend, { onSignedIn, mode = 'signin' }) {
     busy(f, true);
     errorBox('');
     try {
-      const res = isUp ? await backend.signUp({ email, password, name: f.name.value.trim() }) : await backend.signIn({ email, password });
-      if (res?.needsConfirm) {
-        show(`<h1>Check your email</h1>
-          <p class="sub">We’ve sent a link to <b>${esc(email)}</b>. Tap it to confirm your account, then come back here and sign in.</p>
-          <button class="btn primary wide" data-auth="to-signin" type="button">Back to sign in</button>`);
-        screen().onclick = (e2) => { if (e2.target.closest('[data-auth="to-signin"]')) showSignIn(backend, { onSignedIn }); };
-        return;
-      }
+      const res = isUp ? await backend.signUp({ email, password, name: f.elements.name.value.trim(), code: f.code?.value.trim() }) : await backend.signIn({ email, password });
+      if (!res) throw new Error('That didn’t work. Try again.');
+      if (f.code?.value.trim()) sessionStorage.setItem('familyos.join', f.code.value.trim().toUpperCase());
       onSignedIn();
     } catch (e) {
       errorBox(e.message);
       busy(f, false);
     }
   };
+}
+
+// "Mum, Dad, Alex and Sam" becomes four people.
+export function readPeople(text) {
+  const out = [];
+  for (const raw of text.split(/\s*(?:,|;|\n|\band\b|&)\s*/i)) {
+    const name = raw.trim().slice(0, 40);
+    if (!name || out.some((p) => p.name.toLowerCase() === name.toLowerCase())) continue;
+    const plain = name.toLowerCase().replace(/[^a-z0-9]+/g, '') || 'person';
+    const base = /^(mummy|mom|mommy|mam)$/.test(plain) ? 'mum' : plain === 'daddy' ? 'dad' : plain;
+    let id = base; let n = 2;
+    while (id === 'all' || out.some((p) => p.id === id)) id = base + n++;
+    out.push({
+      id, name: name[0].toUpperCase() + name.slice(1), role: ['mum', 'dad'].includes(base) ? 'parent' : 'child', aliases: [],
+      colour: PERSON_COLOURS[out.length % PERSON_COLOURS.length], goodTimes: DEFAULT_GOOD_TIMES, note: '',
+    });
+  }
+  return out;
 }
 
 // ---------- Family set-up ----------
@@ -118,15 +139,18 @@ export function showFamilySetup(backend, user, { onReady }) {
     <p class="sub">Start a new family, or join one someone has already set up.</p>
 
     <form id="createForm" class="auth-form">
-      <div class="field"><label for="fName">Family name</label><input id="fName" name="name" placeholder="e.g. The Marriotts" required></div>
-      <label class="check"><input type="checkbox" name="demo" checked> Start with the demo family and a made-up week (Mum, Dad, Charlie, Harry and Monty). You can change or delete anything later.</label>
+      <div class="field"><label for="fName">Family name</label><input id="fName" name="name" placeholder="e.g. The Smiths" required></div>
+      ${backend.isDemo
+        ? '<label class="check"><input type="checkbox" name="demo" checked> Start with the demo family and a made-up week (Mum, Dad, Charlie, Harry and Monty). You can change or delete anything later.</label>'
+        : `<div class="field"><label for="fPeople">Who’s in it?</label><input id="fPeople" name="people" placeholder="e.g. Mum, Dad, Alex, Sam" required>
+          <p class="hint" style="margin:0">Include yourself. Use the names you’d say out loud, separated by commas.</p></div>`}
       <button class="btn primary wide" type="submit">Start a new family</button>
     </form>
 
     <div class="or"><span>or</span></div>
 
     <form id="joinForm" class="auth-form">
-      <div class="field"><label for="jCode">Invite code</label><input id="jCode" name="code" placeholder="e.g. OTTER-4821" autocapitalize="characters" required></div>
+      <div class="field"><label for="jCode">Invite code</label><input id="jCode" name="code" value="${esc(isSetup() ? '' : inviteFromLink())}" placeholder="e.g. OTTER-7KM3P-X9QRA" autocapitalize="characters" autocomplete="off" required></div>
       <button class="btn wide" type="submit">Join a family</button>
       <p class="hint" style="margin:0">Whoever set up the family can find the code in Family.</p>
     </form>
@@ -135,14 +159,19 @@ export function showFamilySetup(backend, user, { onReady }) {
   `);
 
   screen().onclick = async (ev) => {
-    if (ev.target.closest('[data-auth="signout"]')) { await backend.signOut(); location.reload(); }
+    if (ev.target.closest('[data-auth="signout"]')) { await backend.signOut({ force: true }); location.reload(); }
   };
+  // They already typed the code when signing up, so don't ask twice.
+  if (!backend.isDemo && inviteFromLink() && !isSetup()) setTimeout(() => $('#joinForm')?.requestSubmit(), 0);
   $('#createForm').onsubmit = async (ev) => {
     ev.preventDefault();
     const f = ev.target;
     busy(f, true);
     try {
-      await backend.createFamily({ name: f.name.value.trim(), seedDemo: f.demo.checked, now: Date.now() });
+      await backend.createFamily({
+        name: f.elements.name.value.trim(), now: Date.now(), seedDemo: !!f.demo?.checked, members: f.people ? readPeople(f.people.value) : [], code: inviteFromLink(),
+      });
+      sessionStorage.removeItem('familyos.join');
       onReady();
     } catch (e) { errorBox(e.message); busy(f, false); }
   };
@@ -152,8 +181,9 @@ export function showFamilySetup(backend, user, { onReady }) {
     busy(f, true);
     try {
       await backend.joinFamily(f.code.value);
+      sessionStorage.removeItem('familyos.join');
       onReady();
-    } catch (e) { errorBox(e.message); busy(f, false); }
+    } catch (e) { sessionStorage.removeItem('familyos.join'); errorBox(e.message); busy(f, false); }
   };
 }
 
@@ -188,18 +218,19 @@ export function showPickPerson(backend, loaded, { onReady }) {
   $('#newPerson').onsubmit = async (ev) => {
     ev.preventDefault();
     const f = ev.target;
-    const name = f.name.value.trim();
+    const name = f.elements.name.value.trim();
     if (!name) return;
     const base = name.toLowerCase().replace(/[^a-z0-9]+/g, '') || 'person';
     let id = base; let n = 2;
-    while (loaded.people.some((p) => p.id === id)) id = base + n++;
+    while (id === 'all' || loaded.people.some((p) => p.id === id)) id = base + n++;
     const person = { id, name, role: f.role.value, aliases: [], colour: PERSON_COLOURS[loaded.people.length % PERSON_COLOURS.length], goodTimes: DEFAULT_GOOD_TIMES, note: '' };
     busy(f, true);
     try { await backend.claimPerson(null, person); onReady(); } catch (e) { errorBox(e.message); busy(f, false); }
   };
 }
 
-export function showLoading(text = 'Loading your family…') {
-  show(`<p class="sub center" style="margin-top:24px">${esc(text)}</p>`);
+export function showLoading(text = 'Loading your family…', { retry = false } = {}) {
+  show(`<p class="sub center" style="margin-top:24px">${esc(text)}</p>
+    ${retry ? '<button class="btn primary wide" type="button" data-auth="retry">Try again</button>' : ''}`);
+  screen().onclick = (ev) => { if (ev.target.closest('[data-auth="retry"]')) location.reload(); };
 }
-

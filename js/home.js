@@ -10,6 +10,7 @@
 import { store, uid } from './store.js';
 import { startOfDay } from './parser.js';
 import { now, fmtTime, nameOf, eventsFor, whoLabel } from './brain.js';
+import { buildIcs, readRule } from './shared/ics.js';
 import { $, esc, I, avatar, openSheet, forceCloseSheet, toast, markUndo } from './ui.js';
 
 const DAY = 864e5;
@@ -557,23 +558,10 @@ export function todayExtras() {
 }
 
 // ---------- Calendar files (.ics) ----------
-const icsEsc = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/([,;])/g, '\\$1');
-const icsStamp = (ms) => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
-const icsDate = (ms) => ymd(ms).replace(/-/g, '');
-
 export function exportIcs() {
   const s = store.state;
-  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Family OS//EN', 'CALSCALE:GREGORIAN', `X-WR-CALNAME:${icsEsc(s.family?.name || 'Family OS')}`];
-  for (const e of s.events) {
-    lines.push('BEGIN:VEVENT', `UID:${e.id}@familyos`, `DTSTAMP:${icsStamp(Date.now())}`);
-    if (e.allDay) lines.push(`DTSTART;VALUE=DATE:${icsDate(e.start)}`, `DTEND;VALUE=DATE:${icsDate(e.end)}`);
-    else lines.push(`DTSTART:${icsStamp(e.start)}`, `DTEND:${icsStamp(e.end)}`);
-    lines.push(`SUMMARY:${icsEsc(e.title)}`, `DESCRIPTION:${icsEsc(`For ${whoLabel(e)}`)}`);
-    if (e.location) lines.push(`LOCATION:${icsEsc(e.location)}`);
-    lines.push('END:VEVENT');
-  }
-  lines.push('END:VCALENDAR');
-  const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar' });
+  const file = buildIcs({ name: s.family?.name, events: s.events, who: (e) => (e.people.includes('all') ? '' : whoLabel(e)) });
+  const blob = new Blob([file], { type: 'text/calendar' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = 'family-os.ics';
@@ -606,9 +594,16 @@ export function parseIcs(text) {
     if (!s) continue;
     const e = en ? parseIcsDate(en.value, en.params) : null;
     const unesc = (x) => x.replace(/\\n/gi, ' ').replace(/\\([,;\\])/g, '$1');
+    const rrule = get('RRULE')?.value;
+    const until = rrule?.match(/UNTIL=(\d{8}(?:T\d{6}Z?)?)/i)?.[1];
+    const repeat = rrule ? readRule(rrule, s.ms) : null;
     out.push({
       title: unesc(sum.value).slice(0, 120), start: s.ms, allDay: s.allDay,
       end: e?.ms > s.ms ? e.ms : s.ms + (s.allDay ? DAY : 3600e3), location: loc ? unesc(loc.value) : '',
+      repeat, repeatUntil: repeat && until ? parseIcsDate(until, until.length === 8 ? 'VALUE=DATE' : '').ms : null,
+      skips: [...body.matchAll(/^EXDATE[^:\n]*:(.*)$/gm)].flatMap((m) => m[1].trim().split(',')).map((v) => parseIcsDate(v, '')?.ms).filter(Boolean).map(ymd),
+      // Repeats in a pattern we can't show, so only the first one comes in.
+      partial: !!rrule && !repeat,
     });
   }
   return out;
@@ -834,18 +829,19 @@ export function homeSubmit(form, kind) {
     if (!file) return true;
     file.text().then((text) => {
       let list = parseIcs(text);
-      if (form.future.checked) list = list.filter((e) => e.end >= startOfDay(now()));
+      if (form.future.checked) list = list.filter((e) => e.end >= startOfDay(now()) || (e.repeat && (e.repeatUntil ?? Infinity) >= now()));
       if (!list.length) { toast('No events found in that file'); return; }
       snapshot();
       const have = new Set(s.events.map((e) => `${e.title.toLowerCase()}|${e.start}`));
       let n = 0;
-      for (const e of list.slice(0, 500)) {
+      const odd = list.filter((e) => e.partial).length;
+      for (const { partial, ...e } of list.slice(0, 500)) {
         if (have.has(`${e.title.toLowerCase()}|${e.start}`)) continue;
         s.events.push({ id: uid(), ...e, people: [form.who.value], source: 'import', createdBy: s.meId });
         n++;
       }
       forceCloseSheet(); save();
-      toast(`Imported ${n} event${n === 1 ? '' : 's'}`, n < list.length ? `${list.length - n} were already in the calendar.` : '', { undo: true });
+      toast(`Imported ${n} event${n === 1 ? '' : 's'}`, odd ? `${odd} repeat in an unusual pattern, so only the first date was added.` : n < list.length ? `${list.length - n} skipped (already there, or over 500).` : '', { undo: true });
     }).catch((e) => toast('Couldn’t read that file', e.message));
     return true;
   }
