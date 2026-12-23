@@ -21,6 +21,8 @@ export const everyText = (days) => {
   return `${list(d.map((x) => `${LONG[x]}s`))}`;
 };
 
+const kidName = () => (store.state.people.find((p) => p.role !== 'parent' && !p.independent) || store.state.people.at(-1)).name;
+
 let rerender = () => {};
 export const initRoutines = ({ render }) => { rerender = render; };
 const save = (main, sub = '', undo = true) => { store.save(); rerender(); toast(main, sub, { undo }); };
@@ -77,7 +79,7 @@ export function renderKit() {
       <button class="btn sm primary" data-action="kit-add">${I.plus}Add something</button>
       <button class="btn sm" data-action="hols-add">${I.calendar}Add a school holiday</button>
     </div>
-    <p class="hint">Reminders stop by themselves on days with “half term”, “holiday” or “INSET” in the calendar. You can also type <code>Monty needs his PE kit every Tuesday</code>.</p>`;
+    <p class="hint">Reminders stop by themselves on days with “half term”, “holiday” or “INSET” in the calendar. You can also type <code>${esc(kidName())} needs PE kit every Tuesday</code>.</p>`;
 }
 
 const people = (picked) => `<select id="rtWho" name="who">${store.state.people.map((p) => `<option value="${esc(p.id)}" ${p.id === picked ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`;
@@ -117,7 +119,7 @@ export function renderRenewals() {
       <button class="list-item" data-action="renewal-edit" data-id="${esc(x.id)}">${avatar(x.who, 'sm')}<span class="tx"><b>${esc(x.title)}</b><span${x.days <= 7 ? ' class="late"' : ''}>${esc(capital(runsOut(x)))}, ${esc(showDate(x.date))}</span></span><span class="chev">${I.right}</span></button>`).join('')}</div>`
     : '<div class="card empty">MOT, passports, insurance. Add when they run out and the right person gets told in good time.</div>'}
     <div class="row" style="margin-top:12px"><button class="btn sm primary" data-action="renewal-add">${I.plus}Add a renewal</button></div>
-    <p class="hint">Or type <code>car MOT due 14 March</code> or <code>Harry’s passport expires 3/6/2027</code>.</p>`;
+    <p class="hint">Or type <code>car MOT due 14 March</code> or <code>${esc(kidName())}’s passport expires 3/6/${new Date(now()).getFullYear() + 2}</code>.</p>`;
 }
 
 function renewalSheet(x) {

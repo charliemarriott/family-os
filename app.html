@@ -29,7 +29,7 @@
         <span>Family OS</span>
       </div>
       <nav class="side-nav" id="sideNav"></nav>
-      <button class="me-chip" data-action="switch-person" id="sideMe"></button>
+      <button class="me-chip" data-action="my-settings" id="sideMe"></button>
     </aside>
 
     <header class="topbar">
@@ -37,7 +37,7 @@
         <h1 id="pageTitle">Today</h1>
         <p id="pageSub"></p>
       </div>
-      <button class="avatar-btn" data-action="switch-person" id="topMe" aria-label="Switch person"></button>
+      <button class="avatar-btn" data-action="my-settings" id="topMe" aria-label="Your settings"></button>
     </header>
 
     <main id="view" class="view" tabindex="-1"></main>
@@ -58,7 +58,7 @@
 
   <div class="auth" id="auth" hidden></div>
   <div class="scrim" id="scrim" hidden></div>
-  <section class="sheet" id="sheet" role="dialog" aria-modal="true" hidden></section>
+  <section class="sheet" id="sheet" role="dialog" aria-modal="true" tabindex="-1" hidden></section>
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
   <script type="module" src="js/app.js"></script>
