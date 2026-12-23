@@ -21,6 +21,17 @@ export function hideAuth() {
   document.body.classList.remove('auth-open');
 }
 
+// Seeing what you typed saves a lot of failed sign-ins on a phone.
+document.addEventListener('click', (ev) => {
+  const b = ev.target.closest('[data-auth="show-pw"]');
+  if (!b) return;
+  const box = b.previousElementSibling;
+  const showing = box.type === 'text';
+  box.type = showing ? 'password' : 'text';
+  b.textContent = showing ? 'Show' : 'Hide';
+  b.setAttribute('aria-label', showing ? 'Show password' : 'Hide password');
+});
+
 function errorBox(msg) {
   const box = $('#authError');
   if (!box) return;
@@ -52,7 +63,7 @@ export function showSignIn(backend, { onSignedIn, mode = 'signin' }) {
     <form id="authForm" class="auth-form" novalidate>
       ${isUp ? '<div class="field"><label for="aName">Your first name</label><input id="aName" name="name" autocomplete="given-name" required></div>' : ''}
       <div class="field"><label for="aEmail">Email</label><input id="aEmail" name="email" type="email" autocomplete="email" inputmode="email" autocapitalize="off" required></div>
-      <div class="field"><label for="aPw">Password</label><input id="aPw" name="password" type="password" autocomplete="${isUp ? 'new-password' : 'current-password'}" minlength="8" required>
+      <div class="field"><label for="aPw">Password</label><span class="pw"><input id="aPw" name="password" type="password" autocomplete="${isUp ? 'new-password' : 'current-password'}" minlength="8" required><button type="button" data-auth="show-pw" aria-label="Show password">Show</button></span>
         ${isUp ? '<p class="hint" style="margin:0">At least 8 characters.</p>' : ''}
       </div>
       ${isUp && online ? `<div class="field"><label for="aCode">Family invite code</label><input id="aCode" name="code" value="${esc(invite)}" placeholder="e.g. OTTER-7KM3P-X9QRA" autocapitalize="characters" autocomplete="off">
@@ -124,7 +135,7 @@ function showRecover(backend, { onSignedIn }) {
     <form id="recForm" class="auth-form" novalidate>
       <div class="field"><label for="rEmail">Email</label><input id="rEmail" name="email" type="email" value="${esc(email)}" autocomplete="email" autocapitalize="off" required></div>
       <div class="field"><label for="rCode">Recovery code</label><input id="rCode" name="code" placeholder="XXXXX-XXXXX-XXXXX-XXXXX" autocapitalize="characters" autocomplete="off" spellcheck="false" required></div>
-      <div class="field"><label for="rPw">New password</label><input id="rPw" name="password" type="password" autocomplete="new-password" minlength="8" required></div>
+      <div class="field"><label for="rPw">New password</label><span class="pw"><input id="rPw" name="password" type="password" autocomplete="new-password" minlength="8" required><button type="button" data-auth="show-pw" aria-label="Show password">Show</button></span></div>
       <p class="auth-error" id="authError" role="alert" hidden></p>
       <button class="btn primary wide" type="submit">Change it and sign in</button>
     </form>

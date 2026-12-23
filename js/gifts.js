@@ -25,7 +25,7 @@ export function renderGifts() {
         <button type="button" class="icon-btn sm" data-action="gift-delete" data-id="${esc(x.id)}" aria-label="Remove ${esc(x.title)}">×</button></label>`).join('')}</div>`).join('')
     : '<div class="card empty">Save present ideas as you think of them, and tick them when they’re bought so nobody buys the same thing.</div>'}
     <div class="row" style="margin-top:12px"><button class="btn sm primary" data-action="gift-add">${I.gift}Add a present idea</button></div>
-    <p class="hint">Whoever it’s for can’t see it. Everyone else can. Or type <code>present idea for Dad: a head torch</code>, but not while they’re looking.</p>`;
+    <p class="hint">Whoever it’s for can’t see it. Everyone else can. Or type <code>present idea for ${esc(others()[0]?.name || 'Dad')}: a head torch</code>, but not while they’re looking.</p>`;
 }
 
 function giftSheet() {
