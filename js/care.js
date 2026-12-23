@@ -106,7 +106,7 @@ function feedSheet() {
 let trash = [];
 async function trashSheet() {
   try { trash = await store.backend.trash(); } catch (e) { toast('Couldn’t look', e.message); return; }
-  const kinds = { event: 'Event', memory: 'Memory', person: 'Person', meal: 'Dinner', chore: 'Chore', countdown: 'Countdown' };
+  const kinds = { event: 'Event', memory: 'Memory', person: 'Person', meal: 'Dinner', chore: 'Chore', countdown: 'Countdown', kit: 'Kit', renewal: 'Renewal' };
   openSheet(`<h2>Recently deleted</h2><p class="sub">Kept for 30 days. Shopping isn’t included.</p>
     <div class="list">${trash.length ? trash.map((t, i) => `<div class="list-item"><span class="tx"><b>${esc(t.title)}</b><span>${kinds[t.what] || 'Item'}${t.start ? `, ${esc(fmtDate(t.start))}${t.allDay ? '' : ` ${fmtTime(t.start)}`}` : ''} · deleted ${fmtAgo(t.at, Date.now())}${t.by ? ` by ${esc(t.by)}` : ''}</span></span>
       <button class="btn sm" data-action="trash-restore" data-n="${i}">Bring back</button></div>`).join('') : '<div class="card empty">Nothing deleted lately.</div>'}</div>

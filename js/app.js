@@ -17,6 +17,7 @@ import {
 } from './home.js';
 
 import { initCare, guideCard, linkedCalendarsCard, safetyRows, clashNudges, clashWith, careClick, careSubmit, isLinked, linkedName } from './care.js';
+import { initRoutines, routineNudges, routineLines, routineClick, routineSubmit, tryRoutine } from './routines.js';
 import { initLifts, liftButtons, liftLabel, liftSection, liftClick, tryLift, liftAction } from './lifts.js';
 import { initMuse, museCard, museClick } from './muse.js';
 
@@ -84,7 +85,7 @@ const TITLES = { today: 'Today', calendar: 'Calendar', messages: 'Messages', hom
 // The rundown, plus weather, dinner, chores and countdowns.
 function fullRundown(id, t) {
   const rd = rundownFor(id, t);
-  const extra = homeRundownLines(id, t);
+  const extra = [...homeRundownLines(id, t), ...routineLines(id, t)];
   return { ...rd, lines: [...(extra[0]?.startsWith('Weather') ? [extra.shift()] : []), ...rd.lines, ...extra] };
 }
 
@@ -98,7 +99,7 @@ function render() {
     family: store.state.family?.name || '',
     settings: 'Your account, preferences and this phone',
     memory: 'Things Family OS remembers',
-    home: 'Shopping, meals, chores and countdowns',
+    home: 'Everything that keeps the house running',
   };
   $('#pageSub').textContent = subs[ui.tab] || '';
   document.body.dataset.tab = ui.tab;
@@ -143,7 +144,8 @@ function nudgeHTML(n) {
   const r = n.relay ? store.state.relays.find((x) => x.id === n.relay) : null;
   const action = r
     ? `<button class="btn sm act" data-action="done" data-id="${r.id}">${I.check}Done</button>`
-    : n.chore ? `<button class="btn sm act" data-action="chore-toggle" data-id="${n.chore}">${I.check}Done</button>` : '';
+    : n.chore ? `<button class="btn sm act" data-action="chore-toggle" data-id="${n.chore}">${I.check}Done</button>`
+      : n.act ? `<button class="btn sm act" data-action="${n.act.action}" data-id="${esc(n.act.id)}" data-day="${n.act.day || ''}">${I.check}${n.act.label}</button>` : '';
   const tag = n.link ? `a href="#${n.link}"` : 'div';
   return `<${tag} class="nudge ${n.tone}${n.lift ? ' has-row' : ''}">
     <span class="ic">${I[n.icon] || I.bell}</span>
@@ -158,7 +160,7 @@ function renderToday() {
   const id = store.state.meId;
   const rd = fullRundown(id, t);
   const aiText = ui.aiRundown?.key === rundownKey() ? ui.aiRundown.text : '';
-  const nudges = [...clashNudges(id, t), ...nudgesFor(id, t), ...homeNudges(id, t)].sort((a, b) => (a.tone === 'now' ? 0 : 1) - (b.tone === 'now' ? 0 : 1));
+  const nudges = [...clashNudges(id, t), ...nudgesFor(id, t), ...homeNudges(id, t), ...routineNudges(id, t)].sort((a, b) => (a.tone === 'now' ? 0 : 1) - (b.tone === 'now' ? 0 : 1));
   const forMe = waitingForMe().filter((r) => r.kind !== 'remind');
   const todays = eventsFor(id, startOfDay(t), addDays(startOfDay(t), 1));
 
@@ -908,6 +910,8 @@ function handleInput(text, source = 'text') {
     return true;
   }
   snapshot();
+  const routine = tryRoutine(text);
+  if (routine) { toast(...routine, { undo: true }); return true; }
   const lift = tryLift(text);
   if (lift) { render(); toast(...lift, { undo: true }); return true; }
   const r = interpret(text, ctx);
@@ -1092,7 +1096,7 @@ function onClick(ev) {
   const relay = id ? store.state.relays.find((r) => r.id === id) : null;
   // Buttons inside a tappable card shouldn't also follow the card's link.
   if (el.tagName === 'BUTTON' && el.closest('a[href]')) ev.preventDefault();
-  if (homeClick(a, el, id, ui) || careClick(a, el, id) || liftClick(a, el, id) || museClick(a, el)) return;
+  if (homeClick(a, el, id, ui) || careClick(a, el, id) || liftClick(a, el, id) || routineClick(a, el, id) || museClick(a, el)) return;
 
   switch (a) {
     case 'view-as': pickPersonSheet(); break;
@@ -1379,7 +1383,7 @@ function onSubmit(ev) {
   if (!form) return;
   ev.preventDefault();
   const kind = form.dataset.form;
-  if (homeSubmit(form, kind) || careSubmit(form, kind)) return;
+  if (homeSubmit(form, kind) || routineSubmit(form, kind) || careSubmit(form, kind)) return;
 
   if (kind === 'reply') {
     const val = form.reply.value.trim();
@@ -1591,6 +1595,7 @@ async function start() {
   setupComposer();
   initHome({ render });
   initLifts(render);
+  initRoutines({ render });
   initMuse({ render: () => { if (running && !isTyping()) render(); } });
   initCare({ render: () => { if (running && !isTyping()) render(); } });
   document.addEventListener('keydown', onKey);

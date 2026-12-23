@@ -7,6 +7,7 @@
 import { wall, fromWall, dayStart, dayKey, occurrencesIn } from '../js/shared/recur.js';
 import { clashes, clashText } from '../js/shared/clash.js';
 import { needsLift, liftFor, liftsToSort, liftsBy, bringNote } from '../js/shared/lifts.js';
+import { kitOn, isPacked, kitText, renewals, mentionToday, runsOut } from '../js/shared/routines.js';
 import { canChase, chaseGap } from '../js/shared/chase.js';
 
 const MIN = 60e3;
@@ -112,6 +113,9 @@ export function planFamily({ people, events, relays, items = [] }, members, now,
     if (open.length) parts.push(`Nobody’s taking ${list(open.slice(0, 2).map(lift))}.`);
     const dinner = items.find((x) => x.kind === 'meal' && x.date === today);
     if (dinner) parts.push(`Dinner: ${dinner.title}.`);
+    const kit = kitOn(now, items, events, people, tz).filter((x) => x.who === person.id && !isPacked(x, now, tz));
+    if (kit.length) parts.push(`Take ${list(kit.map((x) => x.title))}.`);
+    for (const x of renewals(items, now, tz).filter((y) => y.who === person.id && mentionToday(y)).slice(0, 3)) parts.push(`${x.title} ${runsOut(x)}.`);
     const waiting = relays.filter((r) => r.to === person.id && r.status === 'delivered').length;
     if (waiting) parts.push(`${waiting} message${waiting > 1 ? 's' : ''} waiting.`);
     push(person.id, 'pushRundown', `rundown-${today}`, `Good morning, ${person.name}`, parts.join(' '), 'today');
@@ -134,6 +138,9 @@ export function planFamily({ people, events, relays, items = [] }, members, now,
       // Parents hear what the younger ones need to bring as well.
       const bring = next.filter((e) => mine.includes(e) || driving.includes(e) || (person.role === 'parent' && needsLift({ ...e, allDay: false }, people))).map((e) => [e, bringNote(e)]).filter(([, b]) => b);
       for (const [e, b] of bring.slice(0, 2)) parts.push(`${e.title}: ${b[0].toLowerCase()}${b.slice(1)}.`);
+      // School bags: your own, and for parents the younger ones' too.
+      const kit = kitOn(d1, items, events, people, tz).filter((x) => !isPacked(x, d1, tz) && (x.who === person.id || (person.role === 'parent' && byId[x.who].role !== 'parent' && !byId[x.who].independent)));
+      if (kit.length) parts.push(kit.every((x) => x.who === person.id) ? `Pack ${list(kit.map((x) => x.title))}.` : `To pack. ${kitText(kit, (id) => names[id])}.`);
       if (parts.length) push(person.id, 'pushTomorrow', `tomorrow-${today}`, 'Tomorrow', parts.join(' '), 'today');
     }
   }

@@ -6,12 +6,14 @@
 //   meal      { date: 'YYYY-MM-DD', title, ingredients: [], by }
 //   chore     { title, who, every: 'day' | 'week', stars, log: [{ date, by }] }
 //   countdown { title, date (ms) }
+//   kit, renewal: see shared/routines.js
 
 import { store, uid } from './store.js';
 import { startOfDay, addDays } from './parser.js';
 import { now, fmtTime, nameOf, eventsFor, whoLabel } from './brain.js';
 import { buildIcs, readRule } from './shared/ics.js';
 import { AISLES, aisleFor } from './shared/aisles.js';
+import { renderKit, renderRenewals, routineContext } from './routines.js';
 import { $, esc, I, avatar, openSheet, forceCloseSheet, toast, markUndo } from './ui.js';
 
 const DAY = 864e5;
@@ -338,6 +340,8 @@ export function homeContext() {
   if (chores.length) lines.push(`Chores: ${chores.map((c) => `${c.title} (${nameOf(c.who)}, every ${c.every}, ${choreDone(c, t) ? 'done' : 'not done yet'})`).join('; ')}`);
   const cds = countdowns(t).slice(0, 5);
   if (cds.length) lines.push(`Countdowns: ${cds.map((c) => `${c.title} in ${c.days} days`).join('; ')}`);
+  const more = routineContext();
+  if (more) lines.push(more);
   const w = weatherLine();
   if (w) lines.push(w);
   return lines.join('\n');
@@ -348,7 +352,8 @@ const SUBTABS = [
   { id: 'shopping', label: 'Shopping' },
   { id: 'meals', label: 'Meals' },
   { id: 'chores', label: 'Chores' },
-  { id: 'countdowns', label: 'Countdowns' },
+  { id: 'kit', label: 'Kit' },
+  { id: 'countdowns', label: 'Dates' },
 ];
 
 export function renderHome(ui) {
@@ -359,7 +364,7 @@ export function renderHome(ui) {
   };
   const tabs = `<div class="seg" role="tablist">${SUBTABS.map((s) => `
     <button role="tab" data-action="home-tab" data-id="${s.id}" aria-selected="${sub === s.id}">${s.label}${counts[s.id] ? `<span class="badge">${counts[s.id]}</span>` : ''}</button>`).join('')}</div>`;
-  const body = { shopping: renderShopping, meals: () => renderMeals(ui), chores: renderChores, countdowns: renderCountdowns }[sub]();
+  const body = { shopping: renderShopping, meals: () => renderMeals(ui), chores: renderChores, kit: renderKit, countdowns: () => `<div class="section"><h2>Counting down</h2></div>${renderCountdowns()}${renderRenewals()}` }[sub]();
   return `${tabs}${body}
     <a class="card list-item link-card" href="#family">${I.family}<span class="tx"><b>Family</b><span>People, good times, birthdays and the invite code</span></span><span class="chev">${I.right}</span></a>
     <a class="card list-item link-card" href="#kitchen">${I.screen}<span class="tx"><b>Kitchen display</b><span>A big, glanceable screen for a tablet on the fridge</span></span><span class="chev">${I.right}</span></a>`;

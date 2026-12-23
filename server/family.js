@@ -38,7 +38,7 @@ const TABLES = {
     action: maybe(json(4000)),
   },
   memories: { about: id, text: text(2000), private: bool, owner_person: maybe(id), source: text(20), created_at: time },
-  items: { kind: oneOf('shop', 'meal', 'chore', 'countdown', 'lift'), data: json(20000) },
+  items: { kind: oneOf('shop', 'meal', 'chore', 'countdown', 'lift', 'kit', 'renewal'), data: json(20000) },
 };
 const NAMES = Object.keys(TABLES);
 const JSONB = new Set(['good_times', 'data', 'action']);

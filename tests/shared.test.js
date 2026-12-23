@@ -9,6 +9,7 @@ import { planFamily, nextWake, isGoodTime } from '../server/plan.js';
 import { clashes, clashText } from '../js/shared/clash.js';
 import { liftsToSort, bringNote } from '../js/shared/lifts.js';
 import { canChase } from '../js/shared/chase.js';
+import { kitOn, schoolOut, nextDate } from '../js/shared/routines.js';
 import { readCalendar, isPublic, cleanUrl } from '../server/feeds.js';
 import { encrypt, allowedEndpoint, makeVapidKeys, vapidHeader } from '../server/webpush.js';
 
@@ -220,4 +221,28 @@ test('notifications only go to real notification services', () => {
   assert.ok(allowedEndpoint('https://web.push.apple.com/x'));
   assert.ok(allowedEndpoint('https://fcm.googleapis.com/fcm/send/x'));
   for (const bad of ['http://web.push.apple.com/x', 'https://evil.com/push.apple.com', 'https://notpush.apple.com.evil.com/', 'https://169.254.169.254/', 'https://web.push.apple.com:8080/x', 'nope']) assert.equal(allowedEndpoint(bad), false, bad);
+});
+
+test('school kit is packed the night before, but not for holidays', () => {
+  const kit = [{ id: 'k', kind: 'kit', title: 'PE kit', who: 'sam', days: [4], holidays: false }];
+  const thu = at(2026, 5, 7, 10); const wed = at(2026, 5, 6, 20);
+  const plan = (events, items = kit, now = wed) => planFamily({ people, events, relays: [], items }, members, now).pushes.map((p) => [p.userId, p.body]);
+  assert.deepEqual(plan([]), [['u-jo', 'To pack. Sam: PE kit.'], ['u-sam', 'Pack PE kit.']]);
+  assert.deepEqual(plan([], [{ ...kit[0], log: ['2026-05-07'] }]), []);
+  const off = { id: 'h', title: 'Half term', people: ['all'], start: at(2026, 5, 4, 0), end: at(2026, 5, 9, 0), allDay: true };
+  assert.ok(schoolOut('sam', thu, [off], TZ));
+  assert.equal(kitOn(thu, kit, [off], people, TZ).length, 0);
+  assert.equal(kitOn(thu, [{ ...kit[0], holidays: true }], [off], people, TZ).length, 1);
+  assert.equal(kitOn(at(2026, 5, 8, 10), kit, [], people, TZ).length, 0);
+});
+
+test('renewals are mentioned in good time and roll on', () => {
+  const mot = { id: 'm', kind: 'renewal', title: 'MOT', who: 'jo', date: '2026-06-03', months: 12, ahead: 28 };
+  const morning = (day, date = mot.date) => planFamily({ people, events: [], relays: [], items: [{ ...mot, date }] }, members, at(2026, 5, day, 7)).pushes.find((p) => p.userId === 'u-jo').body;
+  assert.match(morning(6), /MOT runs out in 4 weeks/);
+  assert.doesNotMatch(morning(7), /MOT/);
+  assert.match(morning(7, '2026-05-08'), /MOT runs out tomorrow/);
+  assert.match(morning(8, '2026-05-01'), /MOT ran out 7 days ago/);
+  assert.equal(nextDate(mot, at(2026, 5, 20, 9), TZ), '2027-06-03');
+  assert.equal(nextDate({ ...mot, date: '2023-08-31', months: 6 }, at(2026, 5, 20, 9), TZ), '2026-08-31');
 });
