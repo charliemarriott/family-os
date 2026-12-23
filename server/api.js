@@ -12,7 +12,8 @@ import { tick, pushTo, vapidKeys, familyCalendar } from './notify.js';
 import { allowedEndpoint } from './webpush.js';
 import { getRev, setRev, watchPass, readPass } from './version.js';
 import { listFeeds, addFeed, removeFeed } from './feeds.js';
-import { recover, newRecoveryCode, hasRecoveryCode } from './recovery.js';
+import { limit, addressOf } from './limit.js';
+import { recover, newRecoveryCode, hasRecoveryCode, checkPassword, cutOff } from './recovery.js';
 import { serveAssistant, assistantStatus, newAssistantKey, removeAssistantKey } from './mcp.js';
 import { buildIcs } from '../js/shared/ics.js';
 
@@ -40,6 +41,7 @@ async function readBody(req) {
 }
 
 async function signUp({ req, auth }) {
+  await limit('signup', addressOf(req), 30, 60);
   const { email, password, name, code } = await readBody(req);
   if (typeof email !== 'string' || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim()) || email.length > 200) throw new Refused('That email address doesn’t look right.');
   if (typeof password !== 'string' || password.length < 8 || password.length > 128) throw new Refused('Use at least 8 characters for your password.');
@@ -81,6 +83,7 @@ async function sync(ctx) {
 
 // The family's owner can give someone a new password, since there's no email service.
 async function resetMember({ me, auth, req }) {
+  await limit('reset', me.userId, 10, 60);
   const { personId } = await readBody(req);
   if (!me.isOwner) throw new Refused('Only the person who set up the family can do this.', 403);
   const [them] = await query('select user_id from people where family_id = $1 and id = $2 and user_id is not null', [me.familyId, String(personId)]);
@@ -94,6 +97,8 @@ async function resetMember({ me, auth, req }) {
   const { password: tools, internalAdapter } = await auth.$context;
   await internalAdapter.updatePassword(them.user_id, await tools.hash(password));
   await internalAdapter.deleteUserSessions(them.user_id);
+  await query('delete from recovery where user_id = $1', [them.user_id]);
+  await cutOff(them.user_id);
   return json({ password });
 }
 
@@ -138,11 +143,12 @@ const PRIVATE = {
   'GET load': async (ctx) => json(await snapshot(ctx, { chat: true })),
   'POST sync': sync,
   'POST family/create': async ({ me, req }) => { await family.createFamily(me, await readBody(req)); return json({ ok: true }); },
-  'POST family/join': async ({ me, req }) => { await family.joinFamily(me, (await readBody(req)).code); return json({ ok: true }); },
+  'POST family/join': async ({ me, req }) => { await limit('join', me.userId, 20, 60); await family.joinFamily(me, (await readBody(req)).code); return json({ ok: true }); },
   'POST family/claim': async ({ me, req }) => { await family.claimPerson(me, await readBody(req)); return changed(me); },
   'POST family/leave': async ({ me }) => { await family.leaveFamily(me); return changed(me); },
   'POST family/invite': async ({ me }) => json({ code: await family.newInvite(me) }),
   'POST family/reset': resetMember,
+  'POST family/remove': async ({ me, req }) => { const code = await family.removeAccount(me, (await readBody(req)).personId); await changed(me); return json({ code }); },
   'POST account/delete': async ({ me }) => { await family.leaveFamily(me, { deleteAccount: true }); return changed(me); },
   // For people who joined with Google and want a password as well.
   'POST account/password': async ({ auth, req }) => {
@@ -156,6 +162,7 @@ const PRIVATE = {
   'GET ai': async () => json({ on: await aiStatus() }),
   'GET feeds': async ({ me }) => json({ feeds: await listFeeds(me) }),
   'POST feeds/add': async ({ me, req }) => {
+    await limit('feeds', me.userId, 20, 60);
     const { rev, count } = await addFeed(me, await readBody(req));
     await setRev(me.familyId, rev);
     later(tick(me.familyId));
@@ -165,7 +172,11 @@ const PRIVATE = {
   'GET trash': async ({ me }) => json({ trash: await family.listTrash(me) }),
   'POST trash/restore': async ({ me, req }) => { await setRev(me.familyId, await family.restore(me, await readBody(req))); return json({ ok: true }); },
   'GET recovery': async ({ me }) => json({ on: await hasRecoveryCode(me.userId) }),
-  'POST recovery/new': async ({ me }) => json({ code: await newRecoveryCode(me.userId) }),
+  'POST recovery/new': async ({ me, req, auth }) => {
+    await limit('recovery', me.userId, 10, 15);
+    await checkPassword(auth, me.userId, (await readBody(req)).password);
+    return json({ code: await newRecoveryCode(me.userId) });
+  },
   'GET assistant': async ({ me }) => json(await assistantStatus(me.userId)),
   'POST assistant/new': async ({ me, req }) => json({ key: await newAssistantKey(me, await readBody(req)) }),
   'POST assistant/remove': async ({ me }) => { await removeAssistantKey(me.userId); return json({ ok: true }); },
@@ -178,6 +189,7 @@ const PRIVATE = {
     return json({ ok: true });
   },
   'POST push/test': async ({ me }) => {
+    await limit('push-test', me.userId, 10, 10);
     const r = await pushTo(me.userId, { title: 'Notifications are on', body: 'Family OS will only buzz you when it matters.', url: 'today', tag: 'test' });
     if (r === 'sent') return json({ ok: true });
     throw new Refused(r === 'none' ? 'This phone isn’t set up for notifications yet. Turn them off and on again.' : 'The notification service didn’t accept it. Try again in a minute.', 502);
@@ -185,6 +197,9 @@ const PRIVATE = {
   'GET calendar-link': async ({ me, origin }) => calendarUrl(origin, await family.calendarLink(me)),
   'POST calendar-link': async ({ me, req, origin }) => calendarUrl(origin, await family.calendarLink(me, !!(await readBody(req)).on)),
 };
+
+// These show or change family things, so they're only for people who have said who they are.
+const MEMBERS = /^(feeds|trash|calendar-link|ai\/ask|assistant)(\/|$)/;
 
 async function route(req) {
   const url = new URL(req.url);
@@ -215,18 +230,23 @@ async function route(req) {
     if (!AUTH.has(path.slice(5))) return json({ error: 'Not found.' }, 404);
     const target = `${origin}${url.pathname}${url.search}`;
     const body = req.method === 'GET' ? undefined : await req.text();
-    return auth.handler(new Request(target, { method: req.method, headers: req.headers, body }));
+    const changing = path === 'auth/change-password' && await auth.api.getSession({ headers: req.headers });
+    const res = await auth.handler(new Request(target, { method: req.method, headers: req.headers, body }));
+    if (changing && res.ok) await cutOff(changing.user.id);
+    return res;
   }
   if (req.method === 'POST' && path === 'signup') return signUp({ req, auth });
 
-  if (req.method === 'POST' && path === 'recover') { await recover(auth, await readBody(req)); return json({ ok: true }); }
+  if (req.method === 'POST' && path === 'recover') { await limit('recover', addressOf(req), 10, 15); await recover(auth, await readBody(req)); return json({ ok: true }); }
 
   const handler = PRIVATE[`${req.method} ${path}`];
   if (!handler) return json({ error: 'Not found.' }, 404);
   const signedIn = await auth.api.getSession({ headers: req.headers, asResponse: true });
   const session = signedIn.ok ? await signedIn.json() : null;
   if (!session?.user) return json({ error: 'Please sign in again.', signedOut: true }, 401);
-  const res = await handler({ req, url, origin, auth, session, me: await family.membership(session.user.id) });
+  const me = await family.membership(session.user.id);
+  if (MEMBERS.test(path) && !me.personId) throw new Refused('Join a family first.', 403);
+  const res = await handler({ req, url, origin, auth, session, me });
   for (const c of signedIn.headers.getSetCookie()) res.headers.append('Set-Cookie', c); // keeps phones signed in
   return res;
 }

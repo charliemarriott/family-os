@@ -93,6 +93,12 @@ personal agents and photo storage.
 
 ## What's new in version six
 
+- **School kit.** Say "Monty needs his PE kit every Tuesday" once. It comes up the
+  night before, and stops by itself when the calendar says half term or holiday.
+- **Renewals.** "Car MOT due 14 March" tells the right person four weeks ahead, and
+  rolls on to next year when it's sorted.
+- **Present ideas.** Hidden from the person they're for. The server never sends
+  them to that person's phone.
 - **Lifts.** When the kids have something on, parents see who's taking them and
   can settle it there: "I'll take them", "Ask Dad" or "No lift needed", for one
   date or every time. Or say `I'll take Harry to football Thursday`.
@@ -151,6 +157,7 @@ made automatically. See [docs/SETUP.md](docs/SETUP.md).
 | `js/auth.js` | Sign in, sign up, joining a family |
 | `js/care.js` | Get set up, linked calendars, recently deleted, recovery code |
 | `js/lifts.js` | Who's taking the kids |
+| `js/routines.js`, `js/gifts.js` | School kit, renewals and present ideas |
 | `js/ai.js` | The assistant |
 | `js/parser.js` | Understands what people type |
 | `js/brain.js` | Good moments, chasing, nudges and rundowns |

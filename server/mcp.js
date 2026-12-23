@@ -9,10 +9,12 @@ import { createHash, randomBytes } from 'node:crypto';
 import { createMcpHandler, McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { query } from './db.js';
+import { limit } from './limit.js';
 import { Refused, loadFamily, membership, saveChanges } from './family.js';
 import { wall, fromWall, dayStart, dayKey, occurrencesIn, REPEATS } from '../js/shared/recur.js';
 import { clashes, clashText } from '../js/shared/clash.js';
 import { needsLift, liftFor, liftId } from '../js/shared/lifts.js';
+import { kitOn, renewals, runsOut } from '../js/shared/routines.js';
 import { isYes } from '../js/shared/chase.js';
 import { aisleFor } from '../js/shared/aisles.js';
 
@@ -126,6 +128,8 @@ const LOOK = {
         events: all.slice(0, 300).map(f.show), ...(all.length > 300 ? { more: 'Only the first 300 are shown. Ask for fewer days.' } : {}),
         clashes: clashes(f.people, f.events, Math.max(start, now), end, TZ, f.items).filter((c) => !id || c.who.includes(id)).slice(0, 20).map((c) => ({ when: when(c.start), problem: clashText(c, f.nameOf) })),
         dinners: f.items.filter((x) => x.kind === 'meal' && x.date >= keys[0] && x.date <= keys[1]).sort((a, b) => a.date.localeCompare(b.date)).map((x) => ({ date: x.date, title: x.title })),
+        to_take_tomorrow: kitOn(dayStart(now, TZ, 1), f.items, f.events, f.people, TZ).filter((x) => !id || x.who === id).map((x) => ({ who: f.nameOf(x.who), what: x.title })),
+        renewals: renewals(f.items, now, TZ).filter((x) => x.days <= 90 && (!id || x.who === id)).map((x) => ({ what: `${x.title} ${runsOut(x)}`, date: x.date, who_deals_with_it: f.nameOf(x.who) })),
         chores_to_do: f.items.filter((x) => x.kind === 'chore' && (!id || x.who === id) && !choreDone(x, now)).map((x) => ({ title: x.title, who: f.nameOf(x.who), due: x.every === 'day' ? 'today' : 'this week' })),
       };
     },
@@ -388,6 +392,7 @@ function build({ me, canChange }, changed) {
   }, async (args) => {
     const say = (x, isError = false) => ({ content: [{ type: 'text', text: typeof x === 'string' ? x : JSON.stringify(x) }], ...(isError ? { isError } : {}) });
     try {
+      await limit('assistant', me.userId, 120, 5); // in case it gets stuck in a loop
       const out = await tool.run(await open(me), args);
       if (readOnly) return say(out);
       if (out.changes && Object.values(out.changes).some((list) => list.length)) {

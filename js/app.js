@@ -17,6 +17,8 @@ import {
 } from './home.js';
 
 import { initCare, guideCard, linkedCalendarsCard, safetyRows, clashNudges, clashWith, careClick, careSubmit, isLinked, linkedName } from './care.js';
+import { initRoutines, routineNudges, routineLines, routineClick, routineSubmit, tryRoutine } from './routines.js';
+import { initGifts, giftClick, giftSubmit, tryGift } from './gifts.js';
 import { initLifts, liftButtons, liftLabel, liftSection, liftClick, tryLift, liftAction } from './lifts.js';
 import { initMuse, museCard, museClick } from './muse.js';
 
@@ -85,7 +87,7 @@ const TITLES = { today: 'Today', calendar: 'Calendar', messages: 'Messages', hom
 // The rundown, plus weather, dinner, chores and countdowns.
 function fullRundown(id, t) {
   const rd = rundownFor(id, t);
-  const extra = homeRundownLines(id, t);
+  const extra = [...homeRundownLines(id, t), ...routineLines(id, t)];
   return { ...rd, lines: [...(extra[0]?.startsWith('Weather') ? [extra.shift()] : []), ...rd.lines, ...extra] };
 }
 
@@ -99,7 +101,7 @@ function render() {
     family: store.state.family?.name || '',
     settings: 'Your account, preferences and this phone',
     memory: 'Things Family OS remembers',
-    home: 'Shopping, meals, chores and countdowns',
+    home: 'Everything that keeps the house running',
   };
   $('#pageSub').textContent = subs[ui.tab] || '';
   document.body.dataset.tab = ui.tab;
@@ -153,7 +155,8 @@ function nudgeHTML(n) {
   const r = n.relay ? store.state.relays.find((x) => x.id === n.relay) : null;
   const action = r
     ? `<button class="btn sm act" data-action="done" data-id="${r.id}">${I.check}Done</button>`
-    : n.chore ? `<button class="btn sm act" data-action="chore-toggle" data-id="${n.chore}">${I.check}Done</button>` : '';
+    : n.chore ? `<button class="btn sm act" data-action="chore-toggle" data-id="${n.chore}">${I.check}Done</button>`
+      : n.act ? `<button class="btn sm act" data-action="${n.act.action}" data-id="${esc(n.act.id)}" data-day="${n.act.day || ''}">${I.check}${n.act.label}</button>` : '';
   const tag = n.link ? `a href="#${n.link}"` : 'div';
   return `<${tag} class="nudge ${n.tone}${n.lift ? ' has-row' : ''}">
     <span class="ic">${I[n.icon] || I.bell}</span>
@@ -168,7 +171,7 @@ function renderToday() {
   const id = store.state.meId;
   const rd = fullRundown(id, t);
   const aiText = ui.aiRundown?.key === rundownKey() ? ui.aiRundown.text : '';
-  const nudges = [...clashNudges(id, t), ...nudgesFor(id, t), ...homeNudges(id, t)].sort((a, b) => (a.tone === 'now' ? 0 : 1) - (b.tone === 'now' ? 0 : 1));
+  const nudges = [...clashNudges(id, t), ...nudgesFor(id, t), ...homeNudges(id, t), ...routineNudges(id, t)].sort((a, b) => (a.tone === 'now' ? 0 : 1) - (b.tone === 'now' ? 0 : 1));
   const forMe = waitingForMe().filter((r) => r.kind !== 'remind');
   const todays = eventsFor(id, startOfDay(t), addDays(startOfDay(t), 1));
 
@@ -548,7 +551,7 @@ function renderSettings() {
           ${mode === 'server' ? '<button class="btn sm ghost" type="button" data-action="remove-server-key">Switch AI off</button>' : ''}
         </form>` : ''}
       ${!backend.isDemo && !isOwner() && mode !== 'server' ? `<p>${esc(s.people.find((x) => x.userId === s.family.createdBy)?.name || 'Whoever set up the family')} can switch on real AI from their Settings.</p>` : ''}
-      <p class="hint">When AI is on, what you ask is sent to OpenRouter and the free model it picks, along with your family’s calendar, lists and memories (including your private ones). Free models may keep or learn from what they’re sent.</p>
+      <p class="hint">When AI is on, what you ask is sent to OpenRouter and the free model it picks, along with your family’s calendar, lists, your messages and shared memories. Your private memories are never sent. Free models may keep or learn from what they’re sent.</p>
       ${backend.isDemo ? `
         <p>To try real AI now, paste an <b>OpenRouter key</b>. It’s saved on this device only and sent only to OpenRouter. Family OS only uses <b>free models</b>, so this costs nothing. See the setup guide for how to get one.</p>
         <form data-form="key" class="row">
@@ -925,6 +928,8 @@ function handleInput(text, source = 'text') {
     return true;
   }
   snapshot();
+  const routine = tryGift(text) || tryRoutine(text);
+  if (routine) { toast(...routine, { undo: true }); return true; }
   const lift = tryLift(text);
   if (lift) { render(); toast(...lift, { undo: true }); return true; }
   const r = interpret(text, ctx);
@@ -1110,7 +1115,7 @@ function onClick(ev) {
   const relay = id ? store.state.relays.find((r) => r.id === id) : null;
   // Buttons inside a tappable card shouldn't also follow the card's link.
   if (el.tagName === 'BUTTON' && el.closest('a[href]')) ev.preventDefault();
-  if (homeClick(a, el, id, ui) || careClick(a, el, id) || liftClick(a, el, id) || museClick(a, el)) return;
+  if (homeClick(a, el, id, ui) || careClick(a, el, id) || liftClick(a, el, id) || routineClick(a, el, id) || giftClick(a, el, id) || museClick(a, el)) return;
 
   switch (a) {
     case 'my-settings': location.hash = '#settings'; break;
@@ -1230,7 +1235,12 @@ function onClick(ev) {
     case 'remove-time': el.parentElement.remove(); break;
     case 'delete-person': {
       if (id === store.state.myPersonId) { toast('That’s you', 'To leave the family, use Settings.'); break; }
-      if (store.person(id)?.userId) { toast(`${nameOf(id)} has an account`, 'They need to leave the family themselves first.'); break; }
+      if (store.person(id)?.userId) {
+        if (isDemo() || !isOwner()) { toast(`${nameOf(id)} has an account`, 'They can leave in Settings, or whoever set up the family can remove them.'); break; }
+        if (!confirm(`Shut ${nameOf(id)} out of Family OS? They can’t see anything here any more. Their messages, private memories and linked calendars are deleted for good. The invite code changes, and the calendar link is switched off.`)) break;
+        backend.removeAccount(id).then(() => { forceCloseSheet(); render(); toast(`${nameOf(id)} can’t get in any more`, 'To take their name off the list too, tap Remove again.'); }).catch((e) => toast('That didn’t work', e.message));
+        break;
+      }
       if (!confirm(`Remove ${nameOf(id)} from Family OS? Messages to and from them will go too.`)) break;
       snapshot();
       store.state.people = store.state.people.filter((p) => p.id !== id);
@@ -1398,7 +1408,7 @@ function onSubmit(ev) {
   if (!form) return;
   ev.preventDefault();
   const kind = form.dataset.form;
-  if (homeSubmit(form, kind) || careSubmit(form, kind)) return;
+  if (homeSubmit(form, kind) || routineSubmit(form, kind) || giftSubmit(form, kind) || careSubmit(form, kind)) return;
 
   if (kind === 'reply') {
     const val = form.reply.value.trim();
@@ -1540,7 +1550,7 @@ async function boot() {
     if (!isDemo()) {
       ui.net = { online: !loaded.offline, pending: false };
       checkServerAI().then((on) => { if (on) render(); });
-      if (canPush()) backend.pushOn().then((on) => { ui.push = on ? 'on' : 'off'; if (ui.tab === 'settings') render(); }).catch(() => { ui.push = 'off'; });
+      if (canPush()) backend.renewPush().then((on) => { ui.push = on ? 'on' : 'off'; if (ui.tab === 'settings') render(); }).catch(() => { ui.push = 'off'; });
     }
     backend.onStatus?.((net) => {
       const changed = net.online !== ui.net.online || (net.pending !== ui.net.pending && (!net.online || ui.tab === 'settings'));
@@ -1610,6 +1620,8 @@ async function start() {
   setupComposer();
   initHome({ render });
   initLifts(render);
+  initRoutines({ render });
+  initGifts({ render });
   initMuse({ render: () => { if (running && !isTyping()) render(); } });
   initCare({ render: () => { if (running && !isTyping()) render(); } });
   document.addEventListener('keydown', onKey);
