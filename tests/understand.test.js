@@ -398,6 +398,7 @@ const SAID = {
 };
 
 const LETTERS = [
+  ['a deadline keeps to its day, whatever the next line says', 'Please return the trip slip by Friday 15 May. The trip leaves at 9am.', ['Deadline: Return the trip slip | Fri 15/5']],
   ['a list of dates', `Dates for your diary
 Mon 11 May  Bank holiday, school closed
 Weds 13 May 9.15am  Year 4 assembly

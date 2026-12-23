@@ -1055,7 +1055,7 @@ export function parseLetter(raw, ctx) {
       const w = extractWhen(text, now);
       const wants = /\b(bring|wear|pack|need(?:s|ed)?|pay|cost|collect(?:ed)?|return)\b/i.test(text);
       if (last && /^(?:where|venue|location|place)\b/i.test(text) && label) last.location = show(label[1]).slice(0, 120);
-      else if (last && last.allDay && w.minutes !== null && (label || /^(?:from\s+)?\d/.test(text) || /\b(starts?|begins?|doors|from|at)\b/i.test(text)) && last.end - last.start <= 1.1 * DAY) setTime(last, w, text);
+      else if (last && last.allDay && !last.deadline && w.minutes !== null && (label || /^(?:from\s+)?\d/.test(text) || /\b(starts?|begins?|doors|from|at)\b/i.test(text)) && last.end - last.start <= 1.1 * DAY) setTime(last, w, text);
       else if (last && wants) last.notes = [last.notes, show(text)].filter(Boolean).join('\n').slice(0, 1000);
       else if (text.length < 70 && !/[.!?,]$/.test(text) && !/^(dear|hi|hello|thanks|thank you|kind regards|yours|best)\b/i.test(text)) heading = show(text.replace(/[:\s]+$/, ''));
       continue;

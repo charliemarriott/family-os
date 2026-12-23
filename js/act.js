@@ -8,7 +8,7 @@ import { applyHome, tickOffShopping } from './home.js';
 import { tryLift, liftAction } from './lifts.js';
 import { tryRoutine } from './routines.js';
 import { tryGift } from './gifts.js';
-import { clashWith } from './care.js';
+import { clashWith, isLinked } from './care.js';
 import { REPEATS } from './shared/recur.js';
 
 const DAY = 864e5;
@@ -81,7 +81,9 @@ function changeChoices(r) {
   }
   const name = (e) => `${e.title}, ${whoLabel(e)}, ${eventWhen(e, t)}`;
   // A repeating one opens, because it could mean just that day or all of them.
-  if (r.op === 'cancel') return { ...base, question: 'Take this out of the calendar?', options: list.map((e) => ({ label: e.repeat ? `${name(e)} (repeats)` : name(e), event: e.id, at: e.start, op: e.repeat ? 'open' : 'delete' })) };
+  // So does one from a linked calendar, which can only be changed where it came from.
+  const open = (e) => !!e.repeat || isLinked(e);
+  if (r.op === 'cancel') return { ...base, question: 'Take this out of the calendar?', options: list.map((e) => ({ label: e.repeat ? `${name(e)} (repeats)` : name(e), event: e.id, at: e.start, op: open(e) ? 'open' : 'delete' })) };
   const w = extractWhen(r.to, t);
   const d = w.doubts[0];
   if (d && r.text.includes(d.said)) return { ...base, question: d.q, options: d.options.map((o) => ({ label: o.label, text: r.text.replace(d.said, o.swap) })) };
@@ -93,7 +95,7 @@ function changeChoices(r) {
       const start = allDay ? day : atMinutes(day, w.minutes ?? was.getHours() * 60 + was.getMinutes());
       const long = e.allDay ? (allDay ? Math.round((e.end - e.start) / DAY) : 0) : e.end - e.start;
       const end = allDay ? addDays(day, long) : w.endMinutes !== null ? atMinutes(day, w.endMinutes) : start + (long || 3600e3);
-      return e.repeat ? { label: `${name(e)} (repeats)`, event: e.id, at: e.start, op: 'open' }
+      return open(e) ? { label: `${name(e)}${e.repeat ? ' (repeats)' : ''}`, event: e.id, at: e.start, op: 'open' }
         : { label: `${e.title} to ${eventWhen({ start, allDay }, t)}`, event: e.id, at: e.start, op: 'move', start, end, allDay };
     }),
   };
