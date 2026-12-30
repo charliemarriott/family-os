@@ -192,7 +192,7 @@ test('notifications know who is driving, and look ahead at 8pm', () => {
   assert.deepEqual(plan([], e.start - HOUR), [['u-sam', 'Swimming at 4pm', 'In an hour'], ['u-jo', 'Sam: Swimming at 4pm', 'In an hour. Nobody’s down to take them.'], ['u-al', 'Sam: Swimming at 4pm', 'In an hour. Nobody’s down to take them.']]);
   assert.deepEqual(plan(mine, e.start - HOUR), [['u-sam', 'Swimming at 4pm', 'In an hour'], ['u-al', 'Take Sam to Swimming at 4pm', 'In an hour']]);
   const eve = at(2026, 5, 6, 20);
-  assert.deepEqual(plan([], eve), [['u-jo', 'Tomorrow', 'Nobody’s taking Sam to Swimming at 4pm. Swimming: bring goggles.'], ['u-sam', 'Tomorrow', 'Swimming 4pm. Swimming: bring goggles.'], ['u-al', 'Tomorrow', 'Nobody’s taking Sam to Swimming at 4pm. Swimming: bring goggles.']]);
+  assert.deepEqual(plan([], eve), [['u-jo', 'Tomorrow: one thing to sort', 'Nobody’s taking Sam to Swimming at 4pm. Swimming: bring goggles.'], ['u-sam', 'Tomorrow', 'Swimming 4pm. Swimming: bring goggles.'], ['u-al', 'Tomorrow: one thing to sort', 'Nobody’s taking Sam to Swimming at 4pm. Swimming: bring goggles.']]);
   assert.deepEqual(plan(mine, eve)[2], ['u-al', 'Tomorrow', 'You’re taking Sam to Swimming at 4pm. Swimming: bring goggles.']);
   assert.deepEqual(plan([], at(2026, 5, 8, 20)), []); // nothing on, nothing sent
 });

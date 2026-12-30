@@ -742,7 +742,7 @@ export function interpret(input, ctx) {
 
   // "Can Dad pick me up from the station Friday at 5?" is a favour, not a question for the assistant.
   m = s.match(/^(?:can|could|would|will)\s+([\p{L}’']+)\s+(?:please\s+)?(.+?)\??$/iu);
-  if (m && new RegExp(`^${FAVOUR}\\b`, 'i').test(m[2])) {
+  if (m && new RegExp(`^(?:${FAVOUR}|${TASK})\\b`, 'i').test(m[2])) {
     const p = personByWord(m[1], people, meId);
     if (p && p.id !== meId) return askFor([p.id], `to ${clean(m[2])}`);
     // "Can someone pick me up at 5?"

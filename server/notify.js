@@ -70,8 +70,8 @@ async function alerts(familyId, now) {
   const [people, events, relays, items] = await Promise.all([
     query('select id, name, role, good_times, independent from people where family_id = $1', [familyId]),
     query('select * from events where family_id = $1 and (end_at > $2 or (repeat is not null and (repeat_until is null or repeat_until > $2)))', [familyId, soon]),
-    query("select * from relays where family_id = $1 and (status <> 'done' or replied_at > $2)", [familyId, soon]),
-    query("select id, kind, data from items where family_id = $1 and kind in ('meal', 'lift', 'kit', 'renewal')", [familyId]),
+    query("select * from relays where family_id = $1 and (status <> 'done' or replied_at > $2 or (kind = 'ask' and replied_at > $3))", [familyId, soon, new Date(now - 21 * 864e5).toISOString()]),
+    query("select id, kind, data from items where family_id = $1 and (kind in ('meal', 'lift', 'kit', 'renewal', 'countdown', 'sorted') or (kind = 'shop' and data->>'done' is distinct from 'true'))", [familyId]),
   ]);
   const family = {
     people: people.map((p) => ({ id: p.id, name: p.name, role: p.role, goodTimes: p.good_times, independent: p.independent })),

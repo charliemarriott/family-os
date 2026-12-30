@@ -113,6 +113,8 @@ const name0 = (w, { people, meId }) => !!w && !!personByWord(w, people, meId);
 // carrying over a name or a day that was only said once.
 export function splitRequests(input, ctx) {
   const { people, meId, now } = ctx;
+  // "...at 5? Urgent" belongs to what came before it.
+  input = input.replace(/[.!?]+\s+(?:it[’']?s\s+|this is\s+)?(?:really\s+|very\s+)?(urgent|asap)[.!]*$/gim, ' $1');
   const text = input.replace(/^(.+?),?\s+((?:tell|text|message)\s+[\p{L}’']+|let\s+[\p{L}’']+\s+know)[.!]*$/iu, (all, a, b) => (RELAY.test(a) || !name0(b.split(/\s+/)[1], ctx) || /\b(?:and|to|will|can|you|i|don[’']?t)$/i.test(a) || extractWhen(a, now, { loose: true }).date !== null && !/late/i.test(a) ? all : `${b.replace(/\s+know$/i, '').replace(/^let/i, 'tell')} ${a}`)).split(/\n+/).map((l) => tidy(l.replace(/^\s*(?:[-*•·]|\d+[.)])\s+/, ''), people)).filter(Boolean).join('\n');
   const name = (w) => !!w && !!personByWord(w, people, meId) && !/^(?:me|my|i)$/i.test(w);
   const first = (s) => s.match(/^[\p{L}’']+/u)?.[0] || '';

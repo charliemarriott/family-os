@@ -18,7 +18,12 @@ export const isYes = (reply) => /^(yes|yeah|yep|yup|sure|ok|okay|of course|no pr
   && !/\b(but|unless|if|not|can['’]?t|cannot|won['’]?t|except|instead|late|later)\b/i.test(reply);
 
 // Too late for a yes to do anything: the thing it was about has started.
-export const tooLate = (r, now) => !!r.action?.start && (r.action.end ?? r.action.start) <= now;
+export const tooLate = (r, now) => {
+  const a = r.action;
+  // Several lifts at once: there's still time while any of them is to come.
+  const until = a?.list?.length ? Math.max(...a.list.map((x) => x.start)) : a?.end ?? a?.start;
+  return !!until && until <= now;
+};
 
 // "ask Dad if he can take me" was typed about Dad. Dad should read "Can you take me?"
 export function asQuestion(text, toName = '') {

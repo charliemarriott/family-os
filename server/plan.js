@@ -8,7 +8,8 @@ import { wall, fromWall, dayStart, dayKey, occurrencesIn } from '../js/shared/re
 import { clashes, clashText } from '../js/shared/clash.js';
 import { needsLift, liftFor, liftsToSort, liftsBy, bringNote } from '../js/shared/lifts.js';
 import { kitOn, isPacked, kitText, renewals, mentionToday, runsOut } from '../js/shared/routines.js';
-import { canChase, chaseGap, asQuestion } from '../js/shared/chase.js';
+import { canChase, chaseGap, isYes, asQuestion } from '../js/shared/chase.js';
+import { spot, worthSaying, fit } from '../js/shared/ahead.js';
 
 const MIN = 60e3;
 const HOUR = 60 * MIN;
@@ -72,7 +73,10 @@ export function planFamily({ people, events, relays, items = [] }, members, now,
         push(r.to, 'pushMessages', `relay-${r.id}-${r.chases}`, ...relayText(r, names), 'messages');
       }
     } else if (r.status === 'done' && r.reply && !r.self && now - (r.repliedAt ?? 0) < LATE) {
-      push(r.from, 'pushMessages', `reply-${r.id}`, `${names[r.to]} replied`, r.reply, 'messages');
+      // A no to a lift means it's back to being nobody's.
+      const still = ['lift', 'lifts'].includes(r.action?.type) && !isYes(r.reply) && spot({ people, events, relays, items }, r.from, now, tz, { group: false })
+        .find((p) => p.kind === 'lift' && (r.action.list || [r.action]).some((x) => p.key === `lift|${x.event}|${x.start}`));
+      push(r.from, 'pushMessages', `reply-${r.id}`, `${names[r.to]} replied`, still ? `${r.reply} · ${still.say}` : r.reply, still ? 'today' : 'messages');
     }
   }
 
@@ -104,13 +108,13 @@ export function planFamily({ people, events, relays, items = [] }, members, now,
     const person = byId[m.personId];
     if (!person || wall(now, tz).h !== +(m.prefs?.rundownHour ?? 7)) continue;
     const mine = occurrencesIn(events, d0, d1, tz).filter((e) => isFor(e, person.id));
-    const parts = [mine.length
+    // Anything that needs them goes first, where a phone won't cut it off.
+    const due = spot({ people, events, relays, items }, person.id, now, tz, { group: false }).filter((p) => worthSaying(p, now, tz));
+    const parts = [...due.slice(0, 2).map((p) => p.say), due.length > 2 ? `${due.length - 2} more to sort.` : '', mine.length
       ? `${capital(list(mine.slice(0, 4).map((e) => (e.allDay ? e.title : `${e.title} ${clock(e.start, tz)}`))))}${mine.length > 4 ? ` and ${mine.length - 4} more` : ''}.`
       : 'Nothing in your calendar today.'];
     const driving = liftsBy(person.id, people, events, items, d0, d1, tz);
     if (driving.length) parts.push(`You’re taking ${list(driving.slice(0, 3).map(lift))}.`);
-    const open = person.role === 'parent' ? liftsToSort(people, events, items, now, d1, tz) : [];
-    if (open.length) parts.push(`Nobody’s taking ${list(open.slice(0, 2).map(lift))}.`);
     const dinner = items.find((x) => x.kind === 'meal' && x.date === today);
     if (dinner) parts.push(`Dinner: ${dinner.title}.`);
     const kit = kitOn(now, items, events, people, tz).filter((x) => x.who === person.id && !isPacked(x, now, tz));
@@ -118,21 +122,21 @@ export function planFamily({ people, events, relays, items = [] }, members, now,
     for (const x of renewals(items, now, tz).filter((y) => y.who === person.id && mentionToday(y)).slice(0, 3)) parts.push(`${x.title} ${runsOut(x)}.`);
     const waiting = relays.filter((r) => r.to === person.id && r.status === 'delivered').length;
     if (waiting) parts.push(`${waiting} message${waiting > 1 ? 's' : ''} waiting.`);
-    push(person.id, 'pushRundown', `rundown-${today}`, `Good morning, ${person.name}`, parts.join(' '), 'today');
+    push(person.id, 'pushRundown', `rundown-${today}`, due.length ? `Morning, ${person.name}. ${due.length === 1 ? 'One thing' : `${due.length} things`} to sort` : `Good morning, ${person.name}`, fit(parts), 'today');
   }
 
   // At 8pm, what tomorrow needs. Nothing is sent when there's nothing on.
   if (wall(now, tz).h === EVENING_HOUR) {
     const d2 = dayStart(now, tz, 2);
     const next = occurrencesIn(events, d1, d2, tz);
-    const open = liftsToSort(people, events, items, d1, d2, tz);
     for (const m of members) {
       const person = byId[m.personId];
       if (!person) continue;
       const mine = next.filter((e) => isFor(e, person.id));
       const driving = liftsBy(person.id, people, events, items, d1, d2, tz);
-      const parts = [];
-      if (person.role === 'parent' && open.length) parts.push(`Nobody’s taking ${list(open.slice(0, 2).map(lift))}${open.length > 2 ? `, and ${open.length - 2} more` : ''}.`);
+      const due = spot({ people, events, relays, items }, person.id, now, tz, { group: false }).filter((p) => p.start >= d1 && p.start < d2 && p.kind !== 'party');
+      const parts = due.slice(0, 2).map((p) => p.say.replace(/ tomorrow(?=[.,])/, ''));
+      if (due.length > 2) parts.push(`${due.length - 2} more to sort.`);
       if (driving.length) parts.push(`You’re taking ${list(driving.slice(0, 3).map(lift))}.`);
       if (mine.length) parts.push(`${list(mine.slice(0, 4).map((e) => (e.allDay ? e.title : `${e.title} ${clock(e.start, tz)}`)))}${mine.length > 4 ? ` and ${mine.length - 4} more` : ''}.`);
       // Parents hear what the younger ones need to bring as well.
@@ -141,7 +145,7 @@ export function planFamily({ people, events, relays, items = [] }, members, now,
       // School bags: your own, and for parents the younger ones' too.
       const kit = kitOn(d1, items, events, people, tz).filter((x) => !isPacked(x, d1, tz) && (x.who === person.id || (person.role === 'parent' && byId[x.who].role !== 'parent' && !byId[x.who].independent)));
       if (kit.length) parts.push(kit.every((x) => x.who === person.id) ? `Pack ${list(kit.map((x) => x.title))}.` : `To pack. ${kitText(kit, (id) => names[id])}.`);
-      if (parts.length) push(person.id, 'pushTomorrow', `tomorrow-${today}`, 'Tomorrow', parts.join(' '), 'today');
+      if (parts.length) push(person.id, 'pushTomorrow', `tomorrow-${today}`, due.length ? `Tomorrow: ${due.length === 1 ? 'one thing' : `${due.length} things`} to sort` : 'Tomorrow', fit(parts), 'today');
     }
   }
 

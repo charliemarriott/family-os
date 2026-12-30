@@ -70,4 +70,5 @@ install and no cost on our side.
 - **Disconnect** in Settings stops the key at once.
 
 For developers: it's an MCP server (Streamable HTTP, bearer key) at `/api/mcp`,
-in `server/mcp.js`.
+in `server/mcp.js`. `catch_up` is the tool to start from. The steps in the app are in
+`js/muse.js`.
