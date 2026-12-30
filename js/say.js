@@ -39,7 +39,7 @@ const DID_WITH_HAS = '(?:put|taken|took|made|set|read|bought|got|filled|collecte
 const NOT_YET = /\?$|\b(?:not|never|hasn['’]?t|haven['’]?t|didn['’]?t|isn['’]?t|to|needs?|should|must|will|when|if|until|before|yesterday|tomorrow|yet|remind|ask|tell)\b/i;
 
 function jobDone(t) {
-  if (NOT_YET.test(t)) return null;
+  if (NOT_YET.test(t) || /^(?:did|do|does|has|have|is|are|was|who|what|which|why|how)\b/i.test(t)) return null; // a question, even with no question mark
   const s = store.state;
   const ref = now();
   // "The dishwasher's done", "dog has been fed"
@@ -175,7 +175,9 @@ function notGoing(t, text) {
 
 // ---------- "Football finishes at 7 tomorrow", "swimming is an hour later this week" ----------
 const NUMBER = { a: 1, an: 1, one: 1, two: 2, three: 3, half: 0.5 };
-function newTime(t) {
+function newTime(said) {
+  // "Football's at 6 instead of 5"
+  const t = said.replace(/^(.+?)(?:['’]s|\s+(?:is|will be))\s+(?:now\s+)?at\s+(\S+(?:\s*[ap]m)?)\s+(?:instead of|not)\s+(?:at\s+)?\d\S*(?:\s*[ap]m)?/i, '$1 starts at $2');
   let m = t.match(/^(.+?)(?:['’]s|\s+(?:is|will be|starts?|finish(?:es)?|has moved|has been moved))?\s+(half an|an|one|two|three|\d{1,3})\s*(hours?|hrs?|min(?:ute)?s?)\s+(later|earlier)\b(.*)$/i);
   let change = null;
   if (m) {
