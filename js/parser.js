@@ -686,7 +686,7 @@ export function interpret(input, ctx) {
   // "Can you remind me to...?", "please could you add..."
   s = s.replace(/^(?:(?:(?:can|could|would|will)\s+(?:you|u)|please|pls|i(?:['’]d| would) like (?:you )?to|i want (?:you )?to|just|also|and|then|oh|so|quick one|possibly|kindly|maybe|urgent(?:ly)?)[\s,:]+)+(?=\S)/i, '').replace(/,?\s+not\s+(?:on\s+)?(?:mon|tues|wednes|thurs|fri|satur|sun)day\b/i, '');
   // "I've booked the dentist" is about the dentist.
-  s = s.replace(/^(?:i|we)(?:['’]?ve| have)?\s+(?:just\s+)?(?:booked|arranged|made)\s+(?!in\b|it\b|up\b)(?:(?:an?|the|my|our)\s+)?(?=\S)/i, '');
+  s = s.replace(/^(?:i|we)(?:['’]?ve| have)?\s+(?:just\s+)?(?:booked|arranged|made)\s+(?!in\b|it\b|up\b)(?:(?:an?|the|my|our)\s+)?(?=\S)/i, '').replace(/(?:['’]s|\s+(?:is|has been))\s+(?:now\s+)?booked\b/i, '');
   const meAsk = (text) => text.replace(/\?+$/, '').trim();
 
   const urgent = URGENT.test(input);

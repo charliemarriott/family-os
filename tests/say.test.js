@@ -145,3 +145,19 @@ test('dinners said in passing', (t) => {
   say('pasta tonight'); say('Friday pizza');
   assert.deepEqual(s.items.filter((x) => x.kind === 'meal').map((x) => [x.date, x.title]), [['2026-05-06', 'Pasta'], ['2026-05-08', 'Pizza']]);
 });
+
+test('"football is cancelled" is about the calendar, not a job', (t) => {
+  for (const text of ['football is cancelled', 'football’s been cancelled', 'football has been called off']) {
+    const s = family(t, { items: [chore('k', 'Wash football kit', 'sam')] });
+    const r = demoAnswer(text);
+    assert.equal(r.choices?.[0].op, 'delete', `${text} -> ${r.reply}`);
+    assert.equal(done(s), '');
+    t.mock.timers.reset();
+  }
+});
+
+test('a new start time keeps how long it lasts', (t) => {
+  const s = family(t);
+  say('football starts at 4 tomorrow');
+  assert.deepEqual([s.events[0].start, s.events[0].end], [at(7, 16), at(7, 17)]);
+});

@@ -69,7 +69,7 @@ export function parseHome(text, ref, people = []) {
     return w.date === null || !name ? null : { type: 'meal', date: w.date, title: name };
   };
   const elders = /\b(?:gran|grandad|granny|nan|nana|grandma|grandpa|auntie?|uncle|cousins?)\b/i;
-  const food = (x) => x.split(/\s+/).length <= 7 && !FOOD_JOB.test(x.replace(/^(?:a|some)\s+/i, '')) && !elders.test(x) && !/^(?:book|cancel|what|who|when|where|how|ask|tell|remind|is|are|cook|make|get|buy|need|no)\b/i.test(x) && !/\b\d{1,2}(?::\d\d)?\s*(?:am|pm)\b|\bat \d|\b(?:hours?|hrs?|min(?:ute)?s?)\s+(?:later|earlier)\b|^(?:is\s+)?(?:(?:going to be|running|a bit|very|really)\s+)*(?:late|later|early|earlier|ready|cancelled)\b/i.test(x) && !/^\w+['’]s$/i.test(x);
+  const food = (x) => x.split(/\s+/).length <= 7 && !FOOD_JOB.test(x.replace(/^(?:a|some)\s+/i, '')) && !elders.test(x) && !/^(?:book|cancel|what|who|when|where|how|ask|tell|remind|is|are|cook|make|get|buy|need|no)\b/i.test(x) && !/\b\d{1,2}(?::\d\d)?\s*(?:am|pm)\b|\bat \d|\b(?:hours?|hrs?|min(?:ute)?s?)\s+(?:later|earlier)\b|^(?:is\s+)?(?:(?:going to be|running|a bit|very|really)\s+)*(?:late|later|early|earlier|ready|cancelled|sorted|done|made|bought)\b/i.test(x) && !/^\w+['’]s$/i.test(x);
   m = t.match(new RegExp(`^(?:the\\s+)?(?:dinner|tea|supper)\\s+(?:for\\s+)?(?:on\\s+)?(${DAYPART})\\s*(?:is|will be|:|-|–|=)?\\s+(.+)$`, 'i'))
     || t.match(new RegExp(`^(${DAYPART})(?:['’]s)?\\s+(?:dinner|tea|supper)\\s*(?:is|will be|:|-|–|=)?\\s+(.+)$`, 'i'));
   if (m && food(m[2])) return meal(m[1], m[2]);

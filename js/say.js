@@ -47,7 +47,8 @@ function jobDone(t) {
   let m = t.match(new RegExp(`^(?:([\\p{L}]+?)(?:['’](?:s|ve)|\\s+(?:has|have))\\s+(?:just\\s+|already\\s+|now\\s+)*(?:${DID}|${DID_WITH_HAS})|(?:([\\p{L}]+)\\s+)?(?:just\\s+)?${DID})\\s+(.+)$`, 'iu'));
   if (m && (!(m[1] || m[2]) || person(m[1] || m[2]))) { who = (m[1] || m[2]) ? person(m[1] || m[2]).id : null; what = m[3]; } else {
     m = t.match(new RegExp(`^(.+?)(?:['’]s| is| are| has been| have been)\\s+(?:all\\s+)?(?:been\\s+)?${DID}$`, 'i'));
-    if (!m || person(m[1])) return null;
+    // "Football is cancelled" is about the calendar, never a job.
+    if (!m || person(m[1]) || /\bcancelled$/i.test(t)) return null;
     what = m[1]; itself = true;
   }
   const jobs = s.items.filter((x) => x.kind === 'chore');
@@ -86,6 +87,7 @@ function jobDone(t) {
   if (again.length) return { said: [`${again[0].title} is ticked off already`, ''] };
   // "I've fed the cat", when nobody was waiting for it.
   const w = extractWhen(t, ref, { loose: true });
+  if (itself && (/\b(?:changed|booked|ordered)$/i.test(t) || matching({ about: what, date: null, text: t }).length)) return null;
   return (itself || /^i(?:['’]?ve| have)\s/i.test(t)) && w.date === null && w.minutes === null && !/\b(?:booked|bought|got|made|put|set)\b/i.test(t) ? { said: ['Good. That wasn’t on your lists, so there’s nothing to tick off', ''] } : null;
 }
 
@@ -194,7 +196,7 @@ function newTime(t) {
       const old = ends ? e.end : e.start;
       const at = times.sort((a, b) => Math.abs(a - old) - Math.abs(b - old))[0];
       if (!at) return null;
-      return ends ? { start: e.start, end: at } : { start: at, end: e.end > at && at < e.start ? e.end : at + (e.end - e.start) };
+      return ends ? { start: e.start, end: at } : { start: at, end: at + (e.end - e.start) };
     };
     m = [t, m[1], m[7]];
   }
