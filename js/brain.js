@@ -65,6 +65,7 @@ export function fmtIn(ms, ref = now()) {
 
 export function eventWhen(e, ref = now()) {
   const day = fmtDay(e.start, ref);
+  if (e.allDay && e.end - e.start > 1.5 * DAY) return `${day} to ${fmtDay(e.end - HOUR, ref).replace(/^To/, 'to')}`;
   if (e.allDay) return `${day}, all day`;
   return `${day}, ${fmtTime(e.start)}`;
 }

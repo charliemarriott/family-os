@@ -26,6 +26,8 @@ const JOB = /^(?:ring|call|phone|pay|email|text|message|book|order|return|renew|
 const NOT_FOOD = /\b(babysitter|plumber|electrician|builder|cleaner|taxi|lift|appointment|plan|holiday|break|chat|talk|present|gift|card for|tickets?|help|time|sleep|rest|new (?:car|house|boiler|sofa)|petrol|diesel|fuel|cash|money|train|bus|passport|prescription)\b/i;
 const FOOD_JOB = /\b(?:with|at|out|in|for|round|coming|invited?|friends?|people|guests?|table|reservation|booked|meet(?:ing)?|over)\b/i;
 
+const DISH = /\b(?:pasta(?: bake)?|pizzas?|curry|lasagne?|spag(?:hetti)?(?: bol(?:ognese)?)?|bolognese|carbonara|risotto|stir[- ]?fry|fajitas|tacos|burritos|enchiladas|chilli(?: con carne)?|casserole|stew|soup|omelettes?|burgers?|fish (?:and|&) chips|fish fingers|(?:sausages?|bangers|pie) (?:and|&) mash|mac(?:aroni)? (?:and|&) cheese|(?:shepherd|cottage)['’]?s? pie|toad in the hole|jacket potatoes|jackets|roast(?: (?:chicken|beef|lamb|pork))?|noodles|ramen|salmon|paella|moussaka|leftovers|takeaway|kebabs|hot ?dogs|meatballs|quiche|salad)$/i;
+
 // Returns null if it isn't a household command, so the normal rules run.
 export function parseHome(text, ref, people = []) {
   const t = text.trim().replace(/[.!]+$/, '').replace(/\s+(?:please|thanks|ta|x+)$/i, '')
@@ -34,7 +36,7 @@ export function parseHome(text, ref, people = []) {
   // "Milk eggs bread" with no commas
   const loose = (x) => { const l = x.split(' '); return l.length > 2 && l.every((w) => aisleFor(w) !== 'Other') ? l : [x]; };
   const shop = (s) => ({ type: 'shop', items: splitList(s).flatMap(loose) });
-  const known = (s) => { if (/[:?]|\b(?:mum|dad)\b/i.test(s) || named(s)) return false; const l = splitList(s); return l.length > 0 && l.flatMap(loose).every((x) => x.split(' ').length <= 4 && aisleFor(x) !== 'Other'); };
+  const known = (s) => { if (/^(?:i|we)(?:['’]?ve)?\s|[:?]|\b(?:mum|dad|is|was|has|emptied|done|did|finished)\b|['’]s (?:done|empty|full|broken)\b/i.test(s) || named(s)) return false; const l = splitList(s); return l.length > 0 && l.flatMap(loose).every((x) => x.split(' ').length <= 4 && aisleFor(x) !== 'Other'); };
   const dated = (s) => { const w = extractWhen(s, ref, { loose: true }); return w.date !== null || w.minutes !== null; };
 
   let m = t.match(new RegExp(`^(?:add|put|stick|pop|chuck|get|need)\\s+(.+?)\\s+(?:to|on|onto|in)\\s+${LIST}\\??$`, 'i'));
@@ -88,6 +90,11 @@ export function parseHome(text, ref, people = []) {
     const turned = /for\s+(?:dinner|tea|supper)$/i.test(t) && m[2] && new RegExp(`${DAYPART}\\s+for`, 'i').test(t);
     if (food(m[1])) return meal(turned || m[2] ? m[2] : null, m[1]);
   }
+
+  // "Pasta tonight", "Friday pizza"
+  m = t.match(new RegExp(`^(?:(?:let['’]?s have|(?:we(?:['’]?re| are)\\s+)?having|we(?:['’]?ll| will) have)\\s+)?(.+?)\\s+(${DAYPART})$`, 'i'));
+  if (!m) { const back = t.match(new RegExp(`^(${DAYPART})\\s+(.+)$`, 'i')); if (back) m = [t, back[2], back[1]]; }
+  if (m && !/^(?:can|could|may|shall)\b/i.test(text.trim()) && DISH.test(m[1]) && food(m[1]) && !named(m[1])) return meal(m[2], m[1]);
 
   m = t.match(/^(?:start\s+a\s+|add\s+a\s+)?(?:countdown|count\s+down)(?:\s+to|\s+for|\s+until)?\s*:?\s+(.+)$/i);
   if (m) {

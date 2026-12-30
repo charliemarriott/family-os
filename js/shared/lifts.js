@@ -4,7 +4,7 @@
 // can't be changed here: { kind: 'lift', event, day, by, title, source, at }.
 // `by` is a person or 'none' (no lift needed). `day` is null for "every time".
 
-import { occurrencesIn, dayKey } from './recur.js';
+import { occurrencesIn, dayKey, wall } from './recur.js';
 
 export const liftId = (e, day) => `l-${e.id.slice(0, 45)}${day ? `-${day}` : ''}`;
 
@@ -30,9 +30,22 @@ export const liftsToSort = (people, events, items, from, to, tz) => occurrencesI
 export const liftsBy = (personId, people, events, items, from, to, tz) => occurrencesIn(events, from, to, tz)
   .filter((e) => e.start >= from && !e.people.includes('all') && !e.people.includes(personId) && liftFor(e, items, people, tz) === personId);
 
+// All day things that mean someone isn't around, like "Away" or "Working late".
+// Most all day things don't: bin day, birthdays, half term.
+const GONE = /\b(?:away|abroad|conference|business trip|work trip|off sick|poorly|hospital|working (?:in|from (?!home))|on holiday)\b/i;
+const NOT_GONE = /\b(?:away (?:game|match|fixture)|put\w* away|clear\w* away|throw\w* away)\b/i;
+export function away(e, at, tz) {
+  if (!e.allDay || NOT_GONE.test(e.title)) return false;
+  if (/\b(?:work\w* late|late shift|late at work|late night at work)\b/i.test(e.title)) return wall(at, tz).h >= 16;
+  return GONE.test(e.title);
+}
+
+// "is away", "has a conference", to go after a name.
+export const isAway = (e, you) => (/^(?:away|abroad|working|poorly|off|on|in)\b/i.test(e.title) ? `${you ? 'are' : 'is'} ${e.title.toLowerCase()}` : `${you ? 'have' : 'has'} ${e.title}`);
+
 // Parents with nothing else on, counting lifts they've already said yes to.
 export function freeParents(e, people, events, items, tz) {
-  const around = occurrencesIn(events, e.start, e.end, tz).filter((x) => !x.allDay && !(x.id === e.id && x.start === e.start));
+  const around = occurrencesIn(events, e.start, e.end, tz).filter((x) => (!x.allDay || (!x.people.includes('all') && away(x, e.start, tz))) && !(x.id === e.id && x.start === e.start));
   return people.filter((p) => p.role === 'parent' && !around.some((x) => x.people.includes('all') || x.people.includes(p.id) || liftFor(x, items, people, tz) === p.id));
 }
 

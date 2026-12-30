@@ -127,7 +127,11 @@ export function dinnerIdeas(ref = now()) {
 }
 
 // ---------- Chores ----------
-function choreDone(c, ref = now()) {
+// Whoever ticks it, the star goes to whose job it is.
+export function tickChore(c, ref = now()) {
+  c.log = [...c.log, { date: ymd(ref), by: c.who }].slice(-60);
+}
+export function choreDone(c, ref = now()) {
   const today = ymd(ref);
   if (c.every === 'day') return c.log.some((l) => l.date === today);
   const ws = ymd(mondayOf(ref));
@@ -724,8 +728,7 @@ export function homeClick(a, el, id, ui) {
         c.log = c.log.filter((l) => l.date < ws);
         save();
       } else {
-        c.log.push({ date: today, by: c.who }); // whoever ticks it, the star goes to whose job it is
-        c.log = c.log.slice(-60);
+        tickChore(c);
         save();
         toast(`${c.stars || 1} star${(c.stars || 1) > 1 ? 's' : ''} for ${nameOf(c.who)}`, `${c.title}: done.`);
       }

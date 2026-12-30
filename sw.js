@@ -1,12 +1,12 @@
 // Family OS service worker: keeps a copy of the app on the phone so it opens
 // with no signal, and shows notifications. Bump VERSION when files change.
-const VERSION = 'familyos-v16';
+const VERSION = 'familyos-v17';
 // The code that reads photos and PDFs: big, and hardly ever changes. It has a store
 // of its own, so an update of the app doesn't download it again.
 const READER = 'familyos-reader-1';
 const FILES = [
   './app.html', './css/app.css',
-  './js/app.js', './js/brain.js', './js/parser.js', './js/understand.js', './js/act.js', './js/store.js', './js/ui.js', './js/auth.js', './js/ai.js', './js/home.js', './js/care.js', './js/ahead.js', './js/lifts.js', './js/routines.js', './js/gifts.js', './js/muse.js', './js/reader.js', './js/quick.js',
+  './js/app.js', './js/brain.js', './js/parser.js', './js/understand.js', './js/act.js', './js/say.js', './js/store.js', './js/ui.js', './js/auth.js', './js/ai.js', './js/home.js', './js/care.js', './js/ahead.js', './js/lifts.js', './js/routines.js', './js/gifts.js', './js/muse.js', './js/reader.js', './js/quick.js',
   './js/shared/recur.js', './js/shared/ics.js', './js/shared/clash.js', './js/shared/ahead.js', './js/shared/lifts.js', './js/shared/routines.js', './js/shared/chase.js', './js/shared/aisles.js', './js/shared/words.js', './js/shared/reflow.js', './js/shared/usuals.js',
   './js/backend/index.js', './js/backend/local.js', './js/backend/online.js', './js/backend/sync.js', './js/backend/rows.js',
   './manifest.webmanifest', './icons/favicon.svg', './icons/icon-192.png', './icons/apple-touch-icon.png',

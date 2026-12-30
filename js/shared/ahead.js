@@ -10,7 +10,7 @@
 
 import { wall, dayStart, dayKey, occurrencesIn } from './recur.js';
 import { clashes, clashText } from './clash.js';
-import { liftFor, liftsToSort, liftsBy, freeParents } from './lifts.js';
+import { liftFor, liftsToSort, liftsBy, freeParents, away, isAway } from './lifts.js';
 import { schoolOut, renewals } from './routines.js';
 import { isYes } from './chase.js';
 
@@ -254,6 +254,23 @@ export function spot(family, personId, now, tz, { group = true } = {}) {
       say: `${text.replace(' at the same time', ` at the same time ${dayWord(c.start, now, tz)}`)}.`,
       fixes: [drives && c.who.length === 1 ? swap(drives, c.who[0]) : null, moveFix(a, b, f, now, tz) || moveFix(b, a, f, now, tz), ...mine.slice(-2).reverse().map(openFix)].filter(Boolean).slice(0, 2),
     });
+  }
+
+  // ----- Down to drive on a day they're away -----
+  if (parent) {
+    for (const p of parents) {
+      for (const e of liftsBy(p.id, people, events, items, now, now + 7 * DAY, tz)) {
+        const gone = occurrencesIn(events, e.start, e.end, tz).find((x) => x.people.includes(p.id) && away(x, e.start, tz));
+        if (!gone) continue;
+        const mine = p.id === personId;
+        const text = `${mine ? 'You’re' : `${p.name} is`} down to take ${who(e)} to ${e.title}, but ${isAway(gone, mine)}`;
+        add({
+          key: `gone|${gone.id}|${e.id}|${e.start}`, kind: 'clash', start: e.start, urgent: e.start - now < 36 * HOUR, title: text,
+          why: `${when(e.start)[0].toUpperCase()}${when(e.start).slice(1)}.${openAsk(relays, e, personId) ? ` You’ve asked ${name(openAsk(relays, e, personId).to)}.` : ''}`,
+          say: `${text} ${dayWord(e.start, now, tz)}.`, fixes: [swap(e, p.id), linked(gone) ? null : openFix(gone)],
+        });
+      }
+    }
   }
 
   // ----- Not enough time to get from one to the next -----
