@@ -309,36 +309,38 @@ test('someone’s own assistant (Muse) can use Family OS as them', options, asyn
 
   // Muse may use either the older or the newer version of the standard.
   const old = await connect(key, OldClient, OldTransport);
-  assert.ok((await old.listTools()).tools.length === 13);
-  assert.equal((await old.use('whats_on')).you_are_acting_for, 'jo');
+  assert.ok((await old.listTools()).tools.length === 19);
+  assert.equal((await old.use('catch_up')).you_are_acting_for, 'jo');
   await old.close();
 
   const muse = await connect(key);
   const { tools } = await muse.listTools();
-  assert.deepEqual(tools.filter((t) => t.annotations.readOnlyHint).map((t) => t.name).sort(), ['messages', 'search_family', 'shopping_list', 'whats_on']);
+  assert.deepEqual(tools.filter((t) => t.annotations.readOnlyHint).map((t) => t.name).sort(), ['catch_up', 'find_free_time', 'messages', 'search_family', 'shopping_list', 'whats_on']);
+
+  const addOne = async (e) => { const { added, already_there: there, careful } = await muse.use('add_events', { events: [e] }); return { added: added[0], already_there: there?.[0], careful }; };
 
   // Dates are on a UK clock, summer and winter, and adding twice does nothing.
   const v = (await sam.load()).rev;
-  const { added } = await muse.use('add_event', { title: 'parents’ evening', start: '2031-07-01T18:00', people: ['Jo', 'sam'] });
+  const { added } = await addOne({ title: 'parents’ evening', start: '2031-07-01T18:00', people: ['Jo', 'sam'] });
   assert.equal(added.title, 'Parents’ evening');
   const row = (await sam.load()).tables.events.find((e) => e.id === added.id);
   assert.deepEqual([row.start_at, row.end_at, row.source, row.created_by], ['2031-07-01T17:00:00.000Z', '2031-07-01T18:00:00.000Z', 'muse', 'jo']);
   assert.notEqual((await sam.load()).rev, v);
-  assert.ok((await muse.use('add_event', { title: 'Parents’  Evening', start: '2031-07-01T17:00:00Z', people: ['everyone'] })).already_there);
-  assert.match((await muse.use('add_event', { title: 'Gym', start: '2031-07-01T18:30', people: ['me'] })).careful[0], /same time/);
-  const trip = (await muse.use('add_event', { title: 'Trip', start: '2031-03-29', end: '2031-03-31', people: ['everyone'] })).added; // the clocks change in the middle
+  assert.ok((await addOne({ title: 'Parents’  Evening', start: '2031-07-01T17:00:00Z', people: ['everyone'] })).already_there);
+  assert.match((await addOne({ title: 'Gym', start: '2031-07-01T18:30', people: ['me'] })).careful[0], /same time/);
+  const trip = (await addOne({ title: 'Trip', start: '2031-03-29', end: '2031-03-31', people: ['everyone'] })).added; // the clocks change in the middle
   assert.deepEqual([trip.date, trip.last_date], ['2031-03-29', '2031-03-31']);
   const moved = (await muse.use('change_event', { id: trip.id, start: '2031-04-05' })).changed;
   assert.deepEqual([moved.date, moved.last_date], ['2031-04-05', '2031-04-07']);
-  const club = (await muse.use('add_event', { title: 'Chess', start: '2031-01-06T16:00', people: ['sam'], repeat: 'week', repeat_until: '2031-02-03' })).added;
+  const club = (await addOne({ title: 'Chess', start: '2031-01-06T16:00', people: ['sam'], repeat: 'week', repeat_until: '2031-02-03' })).added;
   await muse.use('remove_event', { id: club.id, only_date: '2031-01-13' });
   await muse.use('change_event', { id: club.id, start: '2031-01-20T16:30' });
   const week = async (from) => (await muse.use('whats_on', { from, days: 7, person: 'sam' })).events.filter((e) => e.title === 'Chess').map((e) => e.start);
   assert.deepEqual([await week('2031-01-06'), await week('2031-01-13'), await week('2031-02-03'), await week('2031-02-10')], [['2031-01-06T16:30'], [], ['2031-02-03T16:30'], []]);
   for (const id of [added.id, trip.id, club.id]) await muse.use('remove_event', { id });
   assert.ok((await jo.call('trash')).trash.some((t) => t.id === added.id));
-  await assert.rejects(muse.use('add_event', { title: 'x', start: '2031-02-30', people: ['me'] }), /isn’t a date/);
-  await assert.rejects(muse.use('add_event', { title: 'x', start: '2031-02-03', people: ['Bob'] }), /nobody called “Bob”.*jo, sam/);
+  await assert.rejects(addOne({ title: 'x', start: '2031-02-30', people: ['me'] }), /isn’t a date/);
+  await assert.rejects(addOne({ title: 'x', start: '2031-02-03', people: ['Bob'] }), /nobody called “Bob”.*jo, sam/);
 
   // Linked calendars stay read-only.
   const linked = (await jo.load()).tables.events.find((e) => e.source?.startsWith('feed:'));
@@ -349,15 +351,15 @@ test('someone’s own assistant (Muse) can use Family OS as them', options, asyn
   await muse.use('add_shopping', { items: ['bread'] }); // back on, not twice
   const shop = (await sam.load()).tables.items.filter((i) => i.kind === 'shop');
   assert.deepEqual(shop.map((i) => [i.data.text, i.data.cat, i.data.done]).sort(), [['Bread', 'Bakery', false], ['Oat milk', 'Fridge', false]]);
-  await muse.use('plan_dinner', { date: '2031-01-06', dinner: 'curry' });
-  assert.equal((await muse.use('plan_dinner', { date: '2031-01-06', dinner: 'pie' })).instead_of, 'Curry');
+  await muse.use('plan_dinners', { dinners: [{ date: '2031-01-06', dinner: 'curry' }] });
+  assert.equal((await muse.use('plan_dinners', { dinners: [{ date: '2031-01-06', dinner: 'pie' }] })).planned[0].instead_of, 'Curry');
 
   // Messages: as themselves, and nobody else's. Private memories never.
   await muse.use('message_family', { to: 'sam', kind: 'ask', text: 'about the car' });
-  assert.ok((await muse.use('message_family', { to: 'sam', kind: 'ask', text: 'About the car' })).already_waiting);
+  assert.ok((await muse.use('message_family', { to: 'sam', kind: 'ask', text: 'About the car' })).already_waiting_for);
   const { key: samKey } = await sam.call('assistant/new', { canChange: false });
   const samMuse = await connect(samKey);
-  assert.equal((await samMuse.listTools()).tools.length, 4);
+  assert.equal((await samMuse.listTools()).tools.length, 6);
   await assert.rejects(samMuse.use('add_shopping', { items: ['sweets'] }));
   assert.equal((await samMuse.use('messages')).waiting_for_you.length, 0); // still waiting for a good moment
   await db.query("update relays set status = 'delivered' where text = 'about the car'");
@@ -372,7 +374,7 @@ test('someone’s own assistant (Muse) can use Family OS as them', options, asyn
   assert.deepEqual((await muse.use('search_family', { words: 'secret' })).notes, []);
 
   // Saying yes through an assistant does what tapping Yes in the app does.
-  const swim = (await muse.use('add_event', { title: 'Swim', start: '2031-01-08T16:00', people: ['sam'] })).added;
+  const swim = (await addOne({ title: 'Swim', start: '2031-01-08T16:00', people: ['sam'] })).added;
   assert.equal(swim.taken_by, 'nobody yet');
   const start = Date.parse('2031-01-08T16:00Z');
   await sam.sync({ relays: [
@@ -387,6 +389,72 @@ test('someone’s own assistant (Muse) can use Family OS as them', options, asyn
   assert.deepEqual(that, [['Swim', ['sam'], 'jo'], ['Film', ['sam'], 'nobody yet']]);
   await muse.use('who_is_taking_them', { id: swim.id, date: '2031-01-08', who: 'nobody needed' });
   assert.equal((await muse.use('whats_on', { from: '2031-01-08', days: 1 })).events[0].taken_by, 'no lift needed');
+
+  // One email's worth in one go: the good ones are saved and the rest explained.
+  const batch = await muse.use('add_events', { events: [
+    { title: 'Nativity', start: '2031-12-10T14:00', people: 'the kids', notes: 'Bring a tea towel' },
+    { title: 'Inset day', start: '2031-12-12', people: ['Bob'] },
+    { title: 'Nativity', start: '2031-12-10T14:00', people: 'sam' },
+  ] });
+  assert.deepEqual([batch.added.map((e) => [e.title, e.people, e.day]), batch.already_there.length, batch.not_added.map((e) => e.title)], [[['Nativity', ['sam'], 'Wednesday 10 December 2031']], 1, ['Inset day']]);
+
+  // Changing one of something that repeats leaves the others alone, and keeps its lift.
+  const drama = (await addOne({ title: 'Drama', start: '2031-05-05T16:00', people: 'sam', repeat: 'week' })).added;
+  await muse.use('who_is_taking_them', { id: drama.id, date: '2031-05-12', who: 'me' });
+  const { changed_just_this_one: just } = await muse.use('change_event', { id: drama.id, only_date: '2031-05-12', start: '2031-05-13T17:00' });
+  assert.deepEqual([just.start, just.end, just.taken_by], ['2031-05-13T17:00', '2031-05-13T18:00', 'jo']);
+  const dramas = (await muse.use('whats_on', { from: '2031-05-05', days: 15 })).events.filter((e) => e.title === 'Drama');
+  assert.deepEqual(dramas.map((e) => [e.start, e.taken_by]), [['2031-05-05T16:00', 'nobody yet'], ['2031-05-13T17:00', 'jo'], ['2031-05-19T16:00', 'nobody yet']]);
+  await assert.rejects(muse.use('change_event', { id: drama.id, start: '2031-05-21T16:00' }), /isn’t on Wednesday/); // a Wednesday would have been ignored
+  await assert.rejects(muse.use('change_event', { id: drama.id, only_date: '2031-05-20', title: 'x' }), /next one is 2031-05-26/);
+
+  // Free time leaves out what's on, and whoever is giving the lift is busy too.
+  const free = (args) => muse.use('find_free_time', { people: 'jo and sam', from: '2031-05-13', days: 1, earliest: '16:00', latest: '20:00', ...args });
+  assert.deepEqual((await free()).free[0].free, ['16:00 to 17:00', '18:00 to 20:00']);
+  assert.deepEqual((await free({ people: 'jo', minutes: 90 })).free[0].free, ['18:00 to 20:00']);
+  assert.ok((await free({ minutes: 200 })).none);
+  await assert.rejects(free({ earliest: '6pm' }), /HH:MM/);
+
+  // Shopping matches loosely, but never guesses between two.
+  await muse.use('add_shopping', { items: 'eggs, brown rice, white rice' });
+  const ticks = await muse.use('tick_shopping', { items: ['6 free range eggs', 'rice', 'Hovis bread 800g'] });
+  assert.deepEqual([ticks.ticked, ticks.which_one[0].could_be, ticks.not_on_the_list], [['Eggs', 'Bread'], ['Brown rice', 'White rice'], []]);
+  const menu = await muse.use('plan_dinners', { dinners: [{ date: '2031-01-07', dinner: 'risotto', ingredients: ['stock', 'white rice'] }], add_to_shopping: true });
+  assert.deepEqual(menu.added_to_shopping, ['Stock']);
+
+  // Notes, things that run out, and chores.
+  await muse.use('remember', { text: 'The boiler man is Dave' });
+  assert.equal((await muse.use('search_family', { words: 'who is the boiler man' })).notes[0].text, 'The boiler man is Dave');
+  await muse.use('track_renewal', { what: 'car MOT', date: '2031-03-01' });
+  assert.equal((await muse.use('track_renewal', { what: 'Car MOT', date: '2031-03-02' })).was, '2031-03-01');
+  assert.equal((await sam.load()).tables.items.filter((i) => i.kind === 'renewal' && i.data.title === 'Car MOT').length, 1);
+  await jo.sync({ items: [add('bins', { kind: 'chore', data: { title: 'Put the bins out', who: 'sam', every: 'day', stars: 1, log: [] } })] });
+  assert.equal((await muse.use('tick_chore', { chore: 'bins' })).done, 'Put the bins out (sam)');
+  await assert.rejects(muse.use('tick_chore', { chore: 'bins' }), /all done/);
+
+  // Asking someone to take them, so a yes settles it.
+  await muse.use('message_family', { to: 'sam', kind: 'ask', text: 'if you can take yourself', lift_for: { id: drama.id, date: '2031-05-19' } });
+  assert.equal((await db.query("select action from relays where text = 'if you can take yourself'"))[0].action.type, 'lift');
+  await db.query("delete from relays where text = 'if you can take yourself'");
+  await assert.rejects(muse.use('message_family', { to: 'everyone', kind: 'tell', text: 'hi', lift_for: { id: drama.id, date: '2031-05-19' } }), /one other person/);
+
+  // The morning summary, in one call. A key that can only look says so.
+  const soon = new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 10);
+  await addOne({ title: 'Judo', start: `${soon}T16:00`, people: 'sam' });
+  const up = await muse.use('catch_up');
+  const judo = up.needs_sorting.find((x) => x.problem === 'Nobody’s taking sam to Judo');
+  assert.ok(judo.ideas.includes('I’ll take them') && judo.events[0].id);
+  await assert.rejects(muse.use('mark_sorted', { id: judo.id }), /who_is_taking_them/);
+  await addOne({ title: 'Dentist', start: `${soon}T16:00`, people: 'jo' });
+  await addOne({ title: 'Vet', start: `${soon}T16:15`, people: 'jo' });
+  const twice = (await muse.use('catch_up')).needs_sorting.find((x) => /Dentist and Vet/.test(x.problem));
+  assert.ok(twice.can_mark_sorted);
+  await muse.use('mark_sorted', { id: twice.id });
+  assert.equal((await muse.use('catch_up')).needs_sorting.some((x) => x.id === twice.id), false);
+  assert.deepEqual(up.answers_to_you.filter((x) => x.text === 'about the car'), []); // that one was removed
+  const looker = await connect((await sam.call('assistant/new', { canChange: false })).key);
+  assert.match(looker.getInstructions(), /can only look/);
+  assert.doesNotMatch(muse.getInstructions(), /can only look/);
 
   // A replaced or removed key stops at once.
   await assert.rejects(samMuse.use('messages'));
