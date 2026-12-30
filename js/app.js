@@ -381,6 +381,7 @@ function isStandalone() {
 
 // ---------- Ask (the assistant) ----------
 const suggestions = () => [
+  'What needs sorting?',
   'What’s on tomorrow?',
   'What’s everyone doing this weekend?',
   `What has ${eg().kid} got on this week?`,
