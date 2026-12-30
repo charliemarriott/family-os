@@ -105,6 +105,18 @@ test('saying it twice doesn’t tick off somebody else’s job', (t) => {
   assert.equal(done(s), 'a');
 });
 
+test('a question with no question mark ticks nothing off', (t) => {
+  const s = family(t);
+  for (const x of ['did Kit feed the dog', 'has Sam done the dishwasher']) say(x);
+  assert.equal(done(s), '');
+});
+
+test('at six instead of five moves it', (t) => {
+  const s = family(t);
+  say('football is at 6 instead of 5');
+  assert.deepEqual([s.events.length, s.events[0].start], [2, at(7, 18)]);
+});
+
 test('one person drops out of something for everyone', (t) => {
   for (const text of ['Sam isn’t going to family lunch', 'Sam can’t make lunch on Sunday']) {
     const s = family(t, { events: [ev('l', 'Family lunch', ['all'], at(10, 13))] });
