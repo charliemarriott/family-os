@@ -3,7 +3,7 @@
 // Needs Playwright with Chromium on the computer. Skipped without either.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { playwright, joinEveryone, problems, SCREENS, phone } from './phones.js';
+import { playwright, joinEveryone, problems, SCREENS, phone, signUp } from './phones.js';
 
 const DB = process.env.TEST_DATABASE_URL;
 const options = { skip: !DB ? 'set TEST_DATABASE_URL to run these' : !playwright ? 'needs Playwright' : false, timeout: 60e3 };
@@ -147,6 +147,100 @@ test('the kitchen screen moves on to the next day by itself', options, async () 
   await Monty.ctx.clock.runFor(150e3);
   assert.match(await Monty.text(), /Tuesday 5 January/);
   assert.match((await Monty.text()).split(/tomorrow/i)[0], /Swimming/);
+});
+
+test('a late night shows when it ends on the next day, and isn’t tomorrow’s news', options, async () => {
+  await Mum.wakeAt('2027-01-08T19:00:00');
+  await Mum.say('Mum party tonight 10pm to 2am');
+  const e = await event(Mum, 'Party'); assert.equal(e.end - e.start, 4 * 3600e3);
+  await Mum.go('today'); assert.doesNotMatch(await Mum.text('.rundown'), /Tomorrow:[^.]*Party/);
+  await Mum.go('calendar&2027-01-09');
+  assert.match(await Mum.text('.event:has-text("Party")'), /Until\s+2am/);
+  if (process.env.SHOTS) for (const h of ['calendar&2027-01-09', 'today']) { await Mum.go(h); await Mum.page.screenshot({ path: `${process.env.SHOTS}/${h.split('&')[0]}.png` }); }
+  await Mum.wakeAt('2027-01-09T09:00:00');
+});
+
+test('the night the clocks go forward doesn’t lose anything', options, async () => {
+  await Mum.wakeAt('2027-03-26T10:00:00');
+  assert.doesNotMatch(await Mum.say('Harry flight Sunday 1:30am'), /couldn’t be saved/);
+  await Mum.sync(); await Harry.sync();
+  assert.ok(await event(Harry, 'Flight'));
+  await Mum.wakeAt('2027-01-09T09:05:00');
+});
+
+test('dates in a photo, a PDF and a scanned PDF', options, async () => {
+  const c = await browser.newContext({ deviceScaleFactor: 2 }); const pg = await c.newPage();
+  const html = (t) => `<body style="font:22px Arial;padding:40px;width:700px;background:#fff"><h2>Hill School</h2><p>${t}</p>`;
+  await pg.setContent(html('School disco on Friday 12 February from 6pm to 7.30pm.')); const png = await pg.screenshot();
+  await pg.setContent(html('Parents evening is on Thursday 28 January from 4pm to 7pm.')); const pdf = await pg.pdf();
+  await pg.setContent(html('Sports day is on Wednesday 9 June at 1pm.')); const scan = await pg.screenshot();
+  await pg.setContent(`<img style="width:100%" src="data:image/png;base64,${scan.toString('base64')}">`); const scanned = await pg.pdf();
+  await c.close();
+  for (const [name, mimeType, buffer, want] of [['a.png', 'image/png', png, /disco/i], ['b.pdf', 'application/pdf', pdf, /Parents evening/i], ['c.pdf', 'application/pdf', scanned, /Sports day/i]]) {
+    await Mum.go('calendar'); await Mum.tap('[data-action=email]');
+    await Mum.page.setInputFiles('#letterFile', { name, mimeType, buffer });
+    await Mum.page.waitForSelector('#emailPreview .preview', { timeout: 40000 });
+    assert.match(await Mum.page.evaluate(() => document.querySelector('#emailPreview').innerText + [...document.querySelectorAll('#emailPreview input')].map((x) => x.value).join()), want, name);
+    await Mum.tap('[data-action=email-add]');
+  }
+  await syncAll(Mum, Dad);
+  const got = await Dad.state((s) => s.events.map((e) => e.title).join());
+  for (const x of [/disco/i, /parents evening/i, /sports day/i]) assert.match(got, x);
+});
+
+test('removing someone’s name leaves nothing of theirs behind', options, async () => {
+  await poke(Mum, (s) => {
+    s.people.push({ ...s.people.find((p) => p.id === 'monty'), id: 'nanny', name: 'Nanny', userId: null, role: 'parent' });
+    s.items.push({ id: 'nchore', kind: 'chore', title: 'Feed the cat', who: 'nanny', every: 'day', stars: 1, log: [] });
+  });
+  await Mum.sync();
+  await Mum.go('family'); await Mum.tap('[data-action=edit-person][data-id=nanny]'); await Mum.tap('[data-action=delete-person]');
+  await syncAll(Mum, Dad);
+  assert.equal(await Dad.state((s) => s.items.some((x) => x.who === 'nanny' && !x.done)), false);
+  for (const p of [Mum, Dad]) for (const s of SCREENS) { await p.go(s); assert.ok((await p.text()).length > 20, s); }
+});
+
+test('two new people can’t both be the same person, and a wrong code says so', options, async () => {
+  await poke(Mum, (s) => { for (const n of ['Gran', 'Grandad']) s.people.push({ ...s.people.find((p) => p.id === 'monty'), id: n.toLowerCase(), name: n, userId: null, role: 'parent' }); });
+  await Mum.sync();
+  const code = await Mum.state((s) => s.family.inviteCode);
+  const wrong = await phone(browser, origin, 'Nobody', DAY1, '#join=OTTER-AAAAA-AAAAA');
+  await signUp(wrong); await wrong.page.waitForSelector('#authError:not([hidden])');
+  assert.match(await wrong.text('#authError'), /code/i); await wrong.ctx.close();
+  const two = [];
+  for (const n of ['Gran', 'Grandad']) { const p = await phone(browser, origin, n, '2027-01-09T09:05:00', `#join=${code}`); await signUp(p); await p.page.waitForSelector('[data-pick=gran]'); two.push(p); }
+  await Promise.all(two.map((p) => p.tap('[data-pick=gran]')));
+  await Promise.any(two.map((p) => p.page.waitForSelector('.rundown')));
+  await two[0].page.waitForTimeout(500);
+  const late = []; for (const p of two) if (await p.page.locator('[data-pick]').count()) late.push(p);
+  assert.equal(late.length, 1);
+  assert.match(await late[0].text('#authError'), /already signed up/);
+  await late[0].tap('[data-pick=grandad]'); await late[0].page.waitForSelector('.rundown');
+
+  // Mum shuts one of them out. Their phone mustn't go on showing the family.
+  await Mum.sync(); await Mum.go('family'); await Mum.tap('[data-action=edit-person][data-id=grandad]'); await Mum.tap('[data-action=delete-person]');
+  await Mum.page.waitForTimeout(400);
+  await late[0].sync().catch(() => {}); await late[0].page.waitForTimeout(400);
+  assert.doesNotMatch(await late[0].text('body'), /Pasta bake|Swimming|Dentist/i);
+  await late[0].page.reload(); await late[0].page.waitForSelector('#joinForm');
+
+  // The other leaves by themselves, and comes back with the new code.
+  const gran = two.find((p) => p !== late[0]);
+  await gran.go('settings'); await gran.tap('[data-action=leave-family]'); await gran.page.waitForSelector('#joinForm');
+  await gran.page.fill('#jCode', await Mum.state((s) => s.family.inviteCode)); await gran.tap('#joinForm [type=submit]');
+  await gran.tap('[data-pick=gran]'); await gran.page.waitForSelector('[data-action=leave-family]'); // back in, on the screen they left from
+  for (const p of two) await p.ctx.close();
+});
+
+test('signing out with no signal warns before losing anything', options, async () => {
+  await Harry.go('today'); await Harry.ctx.setOffline(true);
+  await Harry.say('we need pears'); await Harry.go('settings'); await Harry.tap('[data-action=sign-out]');
+  await Harry.page.waitForTimeout(500);
+  assert.match(await Harry.heard(), /sign out/i);
+  await Harry.ctx.setOffline(false); await syncAll(Harry, Mum);
+  assert.ok(await item(Mum, 'Pears'));
+  await Harry.tap('[data-action=sign-out]'); await Harry.page.waitForSelector('#authForm');
+  assert.equal(await Harry.page.evaluate(() => Object.keys(localStorage).filter((k) => /pears/i.test(localStorage[k])).length), 0);
 });
 
 test('nothing went wrong inside any page', options, () => assert.deepEqual(problems, []));

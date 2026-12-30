@@ -31,9 +31,17 @@ export const liftsBy = (personId, people, events, items, from, to, tz) => occurr
   .filter((e) => e.start >= from && !e.people.includes('all') && !e.people.includes(personId) && liftFor(e, items, people, tz) === personId);
 
 // Parents with nothing else on, counting lifts they've already said yes to.
+// "Dad in Leeds", "Work trip": all day, and it takes them away. A birthday or bin day doesn't.
+const AWAY = /\b(?:away(?! (?:game|match|day kit))|trip|conference|travell?ing|abroad|holiday|out of town|overnight|offsite)\b/i;
+const IN_PLACE = /\b(?:in|to) (?!School|Year|Class|Assembly|Reception|Costume|PJ|Half|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|January|February|March|April|May|June|July|August|September|October|November|December)\p{Lu}\p{L}{2,}/u;
+const NOT_AWAY = /\b(?:bank holiday|school|half[- ]?term|book|pay for|deposit|holiday club)\b/i;
+export function awayFor(personId, from, to, events, tz) {
+  return occurrencesIn(events.filter((x) => x.allDay && x.people.includes(personId) && !NOT_AWAY.test(x.title) && (AWAY.test(x.title) || IN_PLACE.test(x.title))), from, to, tz)[0] || null;
+}
+
 export function freeParents(e, people, events, items, tz) {
   const around = occurrencesIn(events, e.start, e.end, tz).filter((x) => !x.allDay && !(x.id === e.id && x.start === e.start));
-  return people.filter((p) => p.role === 'parent' && !around.some((x) => x.people.includes('all') || x.people.includes(p.id) || liftFor(x, items, people, tz) === p.id));
+  return people.filter((p) => p.role === 'parent' && !awayFor(p.id, e.start, e.end, events, tz) && !around.some((x) => x.people.includes('all') || x.people.includes(p.id) || liftFor(x, items, people, tz) === p.id));
 }
 
 // "Bring a packed lunch", if the notes say so.

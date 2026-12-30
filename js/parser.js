@@ -37,6 +37,14 @@ export function atMinutes(day, minutes) {
   return d.getTime();
 }
 
+// When something finishes. An hour goes missing the night the clocks go forward,
+// so 1.30am to 2.30am would otherwise start and finish at the same moment.
+export function endAt(day, from, to) {
+  const start = atMinutes(day, from);
+  const end = atMinutes(day, to);
+  return end > start ? end : start + (to > from ? to - from : 60) * 60000;
+}
+
 function dayIndex(word) {
   const w = word.toLowerCase().slice(0, 3);
   return DAY_NAMES.findIndex((d) => d.startsWith(w));
@@ -465,6 +473,9 @@ export function extractRepeat(text, now) {
     return w.minutes === null ? w.rest : `${w.rest} ${x.replace(w.dateSaid, '')}`;
   });
   let until = null;
+  let stops = null;
+  t = t.replace(/\b(?:until|till)\s+further\s+notice\b/i, ' ')
+    .replace(/\b(until|till|up to)\s+(?:the\s+)?(?:easter|christmas|new year|end of the year)\s*$/i, (all, x) => `${x} ${/easter/i.test(all) ? 'easter sunday' : /christmas/i.test(all) ? 'christmas day' : 'new year’s eve'}`);
   const u = t.match(/\b(?:until|till|up to)\s+(.+)$/i);
   if (u) {
     const w = extractWhen(u[1], now, { loose: true });
@@ -476,9 +487,13 @@ export function extractRepeat(text, now) {
     } else if (w.date !== null && w.minutes === null) {
       until = addDays(w.date, 1) - 1;
       t = `${t.slice(0, u.index)} ${w.rest}`;
+    } else if (/^(?:the\s+)?(?:(?:end|start|beginning) of\s+)?(?:the\s+)?(?:(?:school|summer|autumn|spring)\s+)*(?:half[- ]?term|term|summer|holidays?|school year)\s*$/i.test(u[1])) {
+      // Every school's dates are different, so it has to ask.
+      stops = u[1].trim();
+      t = t.slice(0, u.index);
     }
   }
-  return { repeat, days, until, from, rest: t.replace(/\s+/g, ' ').trim() };
+  return { repeat, days, until, stops, from, rest: t.replace(/\s+/g, ' ').trim() };
 }
 
 // ---- People ----
@@ -579,7 +594,7 @@ export function planFor(text, { people, meId, now }) {
   const start = allDay ? w.date : atMinutes(w.date, w.minutes);
   if (!allDay && start < now) return null;
   return {
-    title, start, end: allDay ? w.endDate || addDays(start, 1) : atMinutes(w.date, w.endMinutes ?? w.minutes + 60), allDay,
+    title, start, end: allDay ? w.endDate || addDays(start, 1) : endAt(w.date, w.minutes, w.endMinutes ?? w.minutes + 60), allDay,
     people: mine ? [meId] : [...new Set([...(/\b(me|us)\b/i.test(favour) ? [meId] : []), ...about])], them: !mine,
   };
 }
@@ -827,6 +842,10 @@ export function interpret(input, ctx) {
     .replace(/^(?:put|pop|stick|get)\s+(.+?)\s+in\s+(?=(?:for|on)\b)/i, '$1 ').replace(/^(?:add|schedule|create|new event|event|calendar|diary)\b(?:\s+(?:an?|the)\s+(?=\S))?[:\s]*(?=\S)/i, '');
   let together = false;
   let rep = extractRepeat(s, now);
+  if (rep?.stops) {
+    const before = s.replace(/\s*\b(?:until|till|up to)\s+(?!.*\b(?:until|till|up to)\b).+$/i, '');
+    return unsure(`I don’t know when ${rep.stops} is. When does it stop?`, [{ label: 'Keep it going for now', text: before }], { ask: 'when', rest: `${before} until` });
+  }
   let w = extractWhen(rep ? rep.rest : s, now, { loose: !!rep });
   // "Take vitamins every day" has no time, so it's a to-do and not a calendar entry.
   if (rep && w.date === null && w.minutes === null && rep.from === null) { rep = null; w = extractWhen(s, now); }
@@ -880,11 +899,14 @@ export function interpret(input, ctx) {
   const birthday = /\b(?:birthday|anniversary)$/i.test(w.rest) && !rep;
   let title = titleFrom(w.rest, people, meId);
   if (birthday && /['’]s\s+(?:\S+\s+)?(?:birthday|anniversary)$/i.test(w.rest)) title = w.rest.replace(/^(?:it['’]?s|its|remember|the)\s+/i, '');
+  // "Harry birthday 3 June"
+  const whose = birthday && /^birthday$/i.test(title) ? findPeople(w.rest, people, meId) : [];
+  if (whose.length === 1 && whose[0] !== 'all' && !/\bmy\b/i.test(w.rest)) title = `${people.find((p) => p.id === whose[0]).name}’s birthday`;
   title = capitalise(title).replace(/\b(?:gp|mot|bbq|pe|dt|ict|nhs|diy|rsvp)\b/gi, (x) => x.toUpperCase());
   const people2 = together ? ['all'] : whoIsIt(s, people, meId);
   const allDay = w.minutes === null;
   const start = allDay ? day : atMinutes(day, w.minutes);
-  const end = allDay ? w.endDate || addDays(day, 1) : atMinutes(day, w.endMinutes ?? w.minutes + 60);
+  const end = allDay ? w.endDate || addDays(day, 1) : endAt(day, w.minutes, w.endMinutes ?? w.minutes + 60);
   if (title.replace(/\W/g, '').length < 2) {
     return unsure('What’s happening then?', [], { ask: 'what', rest: s });
   }
@@ -998,7 +1020,7 @@ export function parseEmail(raw, { people, meId, now }) {
   const who = findPeople(subject + '\n' + body, people, meId);
   const allDay = minutes === null;
   const start = allDay ? date : atMinutes(date, minutes);
-  const end = allDay ? addDays(date, 1) : atMinutes(date, endMinutes !== null && endMinutes > minutes ? endMinutes : minutes + 60);
+  const end = allDay ? addDays(date, 1) : endAt(date, minutes, endMinutes !== null && endMinutes > minutes ? endMinutes : minutes + 60);
   return { type: 'event', title, people: who.length ? who : [meId], start, end, allDay };
 }
 
@@ -1081,14 +1103,16 @@ export function parseLetter(raw, ctx) {
       if (same.allDay && w.minutes !== null) setTime(same, w, text);
       continue;
     }
-    let title = tidyTitle(show(w.rest), people, meId);
+    // "The disco is in the hall": what, then where.
+    const where = show(w.rest).replace(/[\s:,.–-]+$/, '').match(/^(.{3,}?)\s+(?:is|are|will be)\s+(?:in|at)\s+(?:the|our)\s+([\p{L}’' ]{3,40}?)(?:\s+(?:on|at|from))?$/iu);
+    let title = tidyTitle(where ? where[1] : show(w.rest), people, meId);
     const untitled = title.length < 4 && !heading;
     if (title.length < 4) title = heading || tidyTitle(subject, people, meId) || 'From a letter';
     const allDay = w.minutes === null || deadline;
     const named = findPeople(show(text), people, meId).filter((p) => p !== 'all');
     const e = {
       type: 'event', title: `${deadline ? 'Deadline: ' : ''}${title}`.slice(0, 100), people: named.length ? named : everyone.length ? everyone : [meId],
-      start: w.date, end: until || addDays(w.date, 1), allDay: true, location: '', notes: '', deadline,
+      start: w.date, end: until || addDays(w.date, 1), allDay: true, location: where ? capitalise(where[2].trim()) : '', notes: '', deadline,
     };
     heading = untitled ? heading : '';
     if (untitled) e.untitled = true;
@@ -1125,7 +1149,7 @@ function setTime(e, w, text = '') {
   }
   e.allDay = false;
   e.start = atMinutes(day, w.minutes);
-  e.end = atMinutes(day, w.endMinutes !== null && w.endMinutes > w.minutes ? w.endMinutes : w.minutes + 60);
+  e.end = endAt(day, w.minutes, w.endMinutes !== null && w.endMinutes > w.minutes ? w.endMinutes : w.minutes + 60);
 }
 
 function tidyTitle(text, people, meId) {
@@ -1134,8 +1158,9 @@ function tidyTitle(text, people, meId) {
   t = t.replace(/^(?:our|the|a|an)\s+/i, '');
   t = t.replace(/^(?:hi|hello|dear)\b[^,]{0,30},\s*/i, '').replace(/^(?:this is\s+)?(?:just\s+)?(?:confirming|to confirm|confirmation of)\s+(?:your|the)?\s*/i, '');
   t = t.split(/\s+(?:is|are)\s*(?:on\s*)?,|\s*,\s*,|,\s*(?:(?:on|at|in)\s+(?:the|our)\b|£|meet\b|(?:finish|start)$)|\s+(?:is|has|have|are)\s+(?:been\s+)?moved\b/i)[0].replace(/\s+(?:this|next) week$/i, '');
+  t = t.replace(/\s+(?:will|are going to)\s+(?=(?:visit|go|perform|walk|swim|sing)\b)/i, ' ').replace(/,\s+(?:leaving|setting off|departing|returning)\b.*$/i, '');
   t = t.split(/\s+(?:will|takes place|is being held)\b|\s+and will\b|(?<=\w{3})[.;!?](?:\s|$)|,\s+(?:so|and|when|where|please|which|with|from|starting)\b|\s+(?:so please|please|which|bring|wear)\b/i)[0];
-  t = t.replace(/\s+(?:will (?:be|take place|start|begin)|is|takes place|on|at|from|by|before|held|for|be|to)\s*$/i, '').replace(/\s+(?:will (?:be|take place|start|begin)|is|takes place)\s*$/i, '');
+  t = t.replace(/\s+(?:will (?:be|take place|start|begin)|is|takes place|on|at|from|by|before|held|for|be|to)\s*$/i, '').replace(/\s+(?:will (?:be|take place|start|begin)|is|are|takes place)\s*$/i, '');
   t = t.replace(/[\s:,.–-]+$/, '').replace(/\s+/g, ' ').trim();
   return capitalise(t.length > 70 ? `${t.slice(0, 68).replace(/\s+\S*$/, '')}…` : t);
 }

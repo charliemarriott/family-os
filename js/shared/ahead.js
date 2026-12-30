@@ -10,7 +10,7 @@
 
 import { wall, dayStart, dayKey, occurrencesIn } from './recur.js';
 import { clashes, clashText } from './clash.js';
-import { liftFor, liftsToSort, liftsBy, freeParents } from './lifts.js';
+import { liftFor, liftsToSort, liftsBy, freeParents, awayFor } from './lifts.js';
 import { schoolOut, renewals } from './routines.js';
 import { isYes } from './chase.js';
 
@@ -151,8 +151,8 @@ export function spot(family, personId, now, tz, { group = true } = {}) {
   const add = (p) => out.push({ urgent: false, fixes: [], sorted: parent, ...p, fixes: (p.fixes || []).filter(Boolean) });
   const waiting = (e) => openAsk(relays, e, personId);
   // How a question sent by one of these buttons is going.
-  const asked = (text) => {
-    const all = relays.filter((r) => r.text === text);
+  const asked = (text, since = 0) => {
+    const all = relays.filter((r) => r.text === text && (r.created ?? r.deliveredAt ?? now) >= since);
     const yes = all.find((r) => r.status === 'done' && isYes(r.reply));
     const open = all.find((r) => r.status !== 'done');
     const no = all.filter((r) => r.status === 'done' && SAID_NO.test((r.reply || '').trim())).map((r) => r.to);
@@ -181,12 +181,14 @@ export function spot(family, personId, now, tz, { group = true } = {}) {
     if (best.by === personId && best.reason === 'usual' && e.repeat) fixes = [{ ...mine, label: 'I’ll do it every time', always: true }, mine];
     if (!best.by) {
       const near = occurrencesIn(events, e.start - HOUR, e.end + HOUR, tz).filter((x) => !x.allDay && !(x.id === e.id && x.start === e.start));
-      const freeAt = (p, t) => !near.some((x) => (goes(x, p) || liftFor(x, items, people, tz) === p) && t > x.start - 15 * MIN && t < x.end + 15 * MIN);
+      const freeAt = (p, t) => !awayFor(p, t, t + 1, events, tz) && !near.some((x) => (goes(x, p) || liftFor(x, items, people, tz) === p) && t > x.start - 15 * MIN && t < x.end + 15 * MIN);
       if (best.reason === 'nobody') {
         // Someone may still manage one end of it.
         const there = parents.find((p) => freeAt(p.id, e.start)); const back = parents.find((p) => freeAt(p.id, e.end));
         if (there && back) why = `Nobody’s free for all of it, but ${you(there.id)} could drop off and ${there === back ? 'pick up' : `${you(back.id)} could pick up`}.`;
         else if (there || back) why = `Nobody’s free for all of it, but ${you((there || back).id)} could ${there ? 'drop off' : 'pick up'}.`;
+        const gone = parents.filter((p) => awayFor(p.id, e.start, e.end, events, tz));
+        if (gone.length && !there && !back) why = `${join(gone.map((p) => you(p.id))).replace(/^y/, 'Y')} ${gone.length > 1 || gone[0].id === personId ? 'are' : 'is'} away${gone.length < parents.length ? ' and nobody else is free' : ''}.`;
         const blocks = near.filter((x) => x.start < e.end && e.start < x.end && parents.some((p) => goes(x, p.id)));
         const move = blocks.filter((x) => goes(x, personId)).map((x) => moveFix(x, e, f, now, tz)).find(Boolean);
         if (move) fixes.push(move);
@@ -307,7 +309,7 @@ export function spot(family, personId, now, tz, { group = true } = {}) {
     if (need.length && wall(now, tz).h < 19) {
       const what = join(need.map((x) => x.text.toLowerCase()));
       const text = `if you can pick up ${what} for tonight`;
-      const q = asked(text);
+      const q = asked(text, dayStart(now, tz)); // the same words may have been used last week
       // Whoever said yes keeps the list. Everyone else can stop thinking about it.
       if ((q.yes ? q.yes.to === personId : q.open?.to !== personId)) {
         add({
@@ -321,6 +323,8 @@ export function spot(family, personId, now, tz, { group = true } = {}) {
     // ----- A party needs a present -----
     for (const e of occurrencesIn(events, now, now + 8 * DAY, tz)) {
       if (e.start < now || !PARTY.test(e.title) || NO_PRESENT.test(e.title) || /no (?:presents?|gifts?)/i.test(e.notes || '')) continue;
+      // Grown-ups' parties are their own business.
+      if (!e.people.some((id) => kids.some((k) => k.id === id))) continue;
       // Their own party: "Monty's party", but not "Monty's friend's party".
       if (people.some((p) => new RegExp(`^${p.name.replace(/[^\p{L}\p{N} ]/gu, '.')}['’]?s?(?: \\w+)?(?: birthday)? party$`, 'iu').test(e.title) && goes(e, p.id))) continue;
       const item = `Present for ${e.title}`;

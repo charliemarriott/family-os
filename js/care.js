@@ -5,7 +5,7 @@ import { store } from './store.js';
 import { now, nameOf, fmtDate, fmtAgo, fmtTime, eventsFor } from './brain.js';
 import { $, esc, I, openSheet, forceCloseSheet, toast } from './ui.js';
 import { clashes, clashText } from './shared/clash.js';
-import { occurrencesIn } from './shared/recur.js';
+import { occurrencesIn, dayKey } from './shared/recur.js';
 
 const DAY = 864e5;
 let rerender = () => {};

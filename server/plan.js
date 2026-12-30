@@ -8,7 +8,7 @@ import { wall, fromWall, dayStart, dayKey, occurrencesIn } from '../js/shared/re
 import { clashes, clashText } from '../js/shared/clash.js';
 import { needsLift, liftFor, liftsToSort, liftsBy, bringNote } from '../js/shared/lifts.js';
 import { kitOn, isPacked, kitText, renewals, mentionToday, runsOut } from '../js/shared/routines.js';
-import { canChase, chaseGap, isYes } from '../js/shared/chase.js';
+import { canChase, chaseGap, isYes, asQuestion, onTheDay } from '../js/shared/chase.js';
 import { weatherSays } from '../js/shared/weather.js';
 import { spot, worthSaying, fit } from '../js/shared/ahead.js';
 
@@ -35,11 +35,11 @@ export function isGoodTime(person, events, now, tz) {
   return !occurrencesIn(events, now - 10 * MIN, now + 10 * MIN, tz).some((e) => !e.allDay && isFor(e, person.id));
 }
 
-function relayText(r, names) {
+function relayText(r, names, now, tz) {
   const from = names[r.from] || 'Someone';
-  const t = r.text.trim();
+  const t = onTheDay(r, now, tz);
   if (r.self) return ['Your to-do', capital(t.replace(/^to\s+/i, ''))];
-  if (r.kind === 'ask') return [`${from} wants to ask you`, capital(t)];
+  if (r.kind === 'ask') return [`${from} wants to ask you`, asQuestion(t, names[r.to])];
   if (r.kind === 'tell') return [`${from} says`, capital(t.replace(/^that\s+/i, ''))];
   return [`${from} asked me to remind you`, capital(t.replace(/^to\s+/i, ''))];
 }
@@ -64,15 +64,15 @@ export function planFamily({ people, events, relays, items = [] }, members, now,
     if (r.status === 'queued' && (r.deliverAt ?? 0) <= now) {
       if (r.deliverAt == null && !isGoodTime(person, events, now, tz)) continue;
       updates.push({ id: r.id, was: { status: 'queued' }, patch: { status: 'delivered', delivered_at: now, last_nudged_at: now } });
-      push(r.to, 'pushMessages', `relay-${r.id}-0`, ...relayText(r, names), 'messages');
+      push(r.to, 'pushMessages', `relay-${r.id}-0`, ...relayText(r, names, now, tz), 'messages');
     } else if (r.status === 'delivered') {
       const quietFor = now - (r.lastNudgedAt ?? r.deliveredAt ?? 0);
       if (canChase(r, now) && quietFor >= chaseGap(r) && isGoodTime(person, events, now, tz)) {
         updates.push({ id: r.id, was: { status: 'delivered', chases: r.chases }, patch: { chases: r.chases + 1, last_nudged_at: now } });
-        push(r.to, 'pushMessages', `relay-${r.id}-${r.chases + 1}`, ...relayText(r, names), 'messages');
+        push(r.to, 'pushMessages', `relay-${r.id}-${r.chases + 1}`, ...relayText(r, names, now, tz), 'messages');
       } else if (quietFor < LATE) {
         // The app may have marked it delivered first, so make sure the alert still goes.
-        push(r.to, 'pushMessages', `relay-${r.id}-${r.chases}`, ...relayText(r, names), 'messages');
+        push(r.to, 'pushMessages', `relay-${r.id}-${r.chases}`, ...relayText(r, names, now, tz), 'messages');
       }
     } else if (r.status === 'done' && r.reply && !r.self && now - (r.repliedAt ?? 0) < LATE) {
       // A no to a lift means it's back to being nobody's.
@@ -109,7 +109,7 @@ export function planFamily({ people, events, relays, items = [] }, members, now,
   for (const m of members) {
     const person = byId[m.personId];
     if (!person || wall(now, tz).h !== +(m.prefs?.rundownHour ?? 7)) continue;
-    const mine = occurrencesIn(events, d0, d1, tz).filter((e) => isFor(e, person.id));
+    const mine = occurrencesIn(events, d0, d1, tz).filter((e) => isFor(e, person.id) && (e.allDay || e.end > now));
     // Anything that needs them goes first, where a phone won't cut it off.
     const due = spot({ people, events, relays, items }, person.id, now, tz, { group: false }).filter((p) => worthSaying(p, now, tz));
     const parts = [...due.slice(0, 2).map((p) => p.say), due.length > 2 ? `${due.length - 2} more to sort.` : '', mine.length
@@ -131,7 +131,7 @@ export function planFamily({ people, events, relays, items = [] }, members, now,
   // At 8pm, what tomorrow needs. Nothing is sent when there's nothing on.
   if (wall(now, tz).h === EVENING_HOUR) {
     const d2 = dayStart(now, tz, 2);
-    const next = occurrencesIn(events, d1, d2, tz);
+    const next = occurrencesIn(events, d1, d2, tz).filter((e) => e.allDay || e.start >= d1); // not tonight's, running past midnight
     for (const m of members) {
       const person = byId[m.personId];
       if (!person) continue;

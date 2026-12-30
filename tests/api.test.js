@@ -418,7 +418,7 @@ test('someone’s own assistant (Muse) can use Family OS as them', options, asyn
   // Shopping matches loosely, but never guesses between two.
   await muse.use('add_shopping', { items: 'eggs, brown rice, white rice' });
   const ticks = await muse.use('tick_shopping', { items: ['6 free range eggs', 'rice', 'Hovis bread 800g'] });
-  assert.deepEqual([ticks.ticked, ticks.which_one[0].could_be, ticks.not_on_the_list], [['Eggs', 'Bread'], ['Brown rice', 'White rice'], []]);
+  assert.deepEqual([ticks.ticked, ticks.which_one[0].could_be.sort(), ticks.not_on_the_list], [['Eggs', 'Bread'], ['Brown rice', 'White rice'], []]);
   const menu = await muse.use('plan_dinners', { dinners: [{ date: '2031-01-07', dinner: 'risotto', ingredients: ['stock', 'white rice'] }], add_to_shopping: true });
   assert.deepEqual(menu.added_to_shopping, ['Stock']);
 

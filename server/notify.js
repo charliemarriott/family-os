@@ -16,7 +16,7 @@ const LONGEST = 5 * 864e5; // the queue holds messages for up to seven days
 const ms = (d) => (d == null ? null : +d);
 const event = (r) => ({ id: r.id, title: r.title, people: r.people, start: +r.start_at, end: +r.end_at, allDay: r.all_day, location: r.location, notes: r.notes, source: r.source, repeat: r.repeat, repeatUntil: ms(r.repeat_until), skips: r.skips, updated: +r.updated_at });
 const relay = (r) => ({
-  id: r.id, from: r.from_person, to: r.to_person, kind: r.kind, text: r.text, status: r.status, deliverAt: ms(r.deliver_at), deliveredAt: ms(r.delivered_at),
+  id: r.id, from: r.from_person, to: r.to_person, kind: r.kind, text: r.text, created: ms(r.created_at), status: r.status, deliverAt: ms(r.deliver_at), deliveredAt: ms(r.delivered_at),
   reply: r.reply, repliedAt: ms(r.replied_at), chases: r.chases, lastNudgedAt: ms(r.last_nudged_at), self: r.self, action: r.action,
 });
 
