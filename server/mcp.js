@@ -58,7 +58,7 @@ const hhmm = (ms) => when(ms).slice(11);
 const weekday = (ms) => new Intl.DateTimeFormat('en-GB', { timeZone: TZ, weekday: 'long' }).format(ms);
 
 // "Saturday 10 January 2026, 15:30", so the assistant never has to work out the day itself.
-const fullDay = (ms) => new Intl.DateTimeFormat('en-GB', { timeZone: TZ, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(ms);
+const fullDay = (ms) => new Intl.DateTimeFormat('en-GB', { timeZone: TZ, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(ms).replace(',', '');
 const spoken = (ms) => `${fullDay(ms)}, ${hhmm(ms)}`;
 
 // '2026-01-10' or '2026-01-10T15:30' on a UK clock. Also takes a time with its own offset.

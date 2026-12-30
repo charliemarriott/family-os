@@ -421,6 +421,7 @@ test('someone’s own assistant (Muse) can use Family OS as them', options, asyn
   // Asking someone to take them, so a yes settles it.
   await muse.use('message_family', { to: 'sam', kind: 'ask', text: 'if you can take yourself', lift_for: { id: drama.id, date: '2031-05-19' } });
   assert.equal((await db.query("select action from relays where text = 'if you can take yourself'"))[0].action.type, 'lift');
+  await db.query("delete from relays where text = 'if you can take yourself'");
   await assert.rejects(muse.use('message_family', { to: 'everyone', kind: 'tell', text: 'hi', lift_for: { id: drama.id, date: '2031-05-19' } }), /one other person/);
 
   // The morning summary, in one call. A key that can only look says so.
