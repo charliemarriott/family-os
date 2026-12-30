@@ -1,6 +1,6 @@
 // Family OS service worker: keeps a copy of the app on the phone so it opens
 // with no signal, and shows notifications. Bump VERSION when files change.
-const VERSION = 'familyos-v15';
+const VERSION = 'familyos-v16';
 // The code that reads photos and PDFs: big, and hardly ever changes. It has a store
 // of its own, so an update of the app doesn't download it again.
 const READER = 'familyos-reader-1';
