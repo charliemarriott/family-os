@@ -503,7 +503,7 @@ const CHANGE = {
       for (const [day, a] of byDay) {
         const old = f.items.find((x) => x.kind === 'meal' && x.date === day);
         const data = { date: day, title: capital(a.dinner.trim()), ingredients: a.ingredients, by: f.me.personId };
-        changes.push(old ? { op: 'update', id: old.id, patch: { data } } : { op: 'insert', id: newId(), row: { kind: 'meal', data } });
+        changes.push(old ? { op: 'update', id: old.id, patch: { data } } : { op: 'insert', id: `meal-${day}`, row: { kind: 'meal', data } });
         planned.push({ date: day, dinner: data.title, ...(old ? { instead_of: old.title } : {}) });
       }
       const shop = buy ? shopping(f, [...byDay.values()].flatMap((a) => a.ingredients)) : null;

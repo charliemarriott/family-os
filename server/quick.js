@@ -9,7 +9,7 @@ import { query } from './db.js';
 import { limit, addressOf } from './limit.js';
 import { Refused, loadFamily, membership, saveChanges } from './family.js';
 import { TABLES, NAMES } from '../js/backend/rows.js';
-import { diff, byId } from '../js/backend/sync.js';
+import { changeList, byId } from '../js/backend/sync.js';
 import { store } from '../js/store.js';
 import { parseLetter } from '../js/parser.js';
 import { demoAnswer, applyActions } from '../js/ai.js';
@@ -60,14 +60,7 @@ function withFamily(data, me, work) {
     const say = work(store.state);
     const after = rowsOf(store.state);
     const changes = {};
-    for (const t of NAMES) {
-      const { inserts, updates, removes } = diff(before[t], after[t]);
-      changes[t] = [
-        ...inserts.map(({ id, ...row }) => ({ op: 'insert', id, row })),
-        ...updates.map(({ id, patch, old }) => ({ op: 'update', id, patch, was: old.status })),
-        ...removes.map((id) => ({ op: 'remove', id })),
-      ];
-    }
+    for (const t of NAMES) changes[t] = changeList(before[t], after[t]);
     return { say, changes };
   } finally { store.state = null; }
 }

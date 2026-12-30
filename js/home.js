@@ -17,7 +17,7 @@ import { bought, notBought, runningLow } from './shared/usuals.js';
 import { AISLES, aisleFor } from './shared/aisles.js';
 import { renderKit, renderRenewals, routineContext } from './routines.js';
 import { gifts, renderGifts } from './gifts.js';
-import { $, esc, I, avatar, openSheet, forceCloseSheet, toast, markUndo } from './ui.js';
+import { $, esc, I, avatar, openSheet, forceCloseSheet, toast, markUndo, touched, onlyTouched } from './ui.js';
 
 const DAY = 864e5;
 let rerender = () => {};
@@ -81,10 +81,11 @@ export function setMeal(dateMs, title, ingredients, by = store.state.meId) {
   const key = ymd(dateMs);
   let m = items('meal').find((x) => x.date === key);
   if (!title) {
-    if (m) store.state.items = store.state.items.filter((x) => x !== m);
+    if (m) store.state.items = store.state.items.filter((x) => !(x.kind === 'meal' && x.date === key));
     return null;
   }
-  if (!m) { m = { id: uid(), kind: 'meal', date: key, title: '', ingredients: [], by }; store.state.items.push(m); }
+  // One id for each night, so two phones can't both plan it.
+  if (!m) { m = { id: `meal-${key}`, kind: 'meal', date: key, title: '', ingredients: [], by }; store.state.items.push(m); }
   const newTitle = capital(title.trim()).slice(0, 80);
   if (ingredients) m.ingredients = ingredients;
   else if (newTitle !== m.title) {
@@ -508,7 +509,7 @@ export function renderKitchen() {
       <section class="k-card"><h3>Dinner tonight</h3><p class="k-big">${meal ? esc(meal.title) : 'Not planned yet'}</p>
         <h4>This week</h4>${Array.from({ length: 6 }, (_, i) => addDays(d0, i + 1)).map((d) => `<div class="k-li"><span>${new Date(d).toLocaleDateString('en-GB', { weekday: 'short' })}</span>${esc(mealOn(d)?.title || '–')}</div>`).join('')}</section>
       <section class="k-card"><h3>Shopping <span>${shop.length}</span></h3>${shop.slice(0, 10).map((x) => `<div class="k-li">${esc(x.text)}</div>`).join('') || '<p class="k-empty">Nothing needed.</p>'}${shop.length > 10 ? `<p class="k-empty">and ${shop.length - 10} more</p>` : ''}</section>
-      <section class="k-card"><h3>Jobs today</h3>${chores.map((c) => `<div class="k-li">${avatar(c.who, 'sm')}${esc(c.title)}</div>`).join('') || '<p class="k-empty">All done. Nice.</p>'}
+      <section class="k-card"><h3>Jobs today</h3>${chores.map((c) => `<div class="k-li">${avatar(c.who, 'sm')}${esc(c.title)}</div>`).join('') || `<p class="k-empty">${items('chore').some((c) => c.every === 'day') ? 'All done. Nice.' : 'No jobs today.'}</p>`}
         ${waiting.length ? `<h4>Messages waiting</h4>${waiting.slice(0, 4).map((r) => `<div class="k-li">${avatar(r.to, 'sm')}for ${esc(nameOf(r.to))} from ${esc(nameOf(r.from))}</div>`).join('')}` : ''}</section>
       <section class="k-card k-cds">${cds.map((c) => `<div class="k-cd"><b>${c.days}</b><span>${c.days === 1 ? 'day' : 'days'} until<br>${esc(c.title)}</span></div>`).join('')}</section>
     </div>
@@ -723,10 +724,10 @@ export function homeClick(a, el, id, ui) {
         c.log = c.log.filter((l) => l.date < ws);
         save();
       } else {
-        c.log.push({ date: today, by: s.meId });
+        c.log.push({ date: today, by: c.who }); // whoever ticks it, the star goes to whose job it is
         c.log = c.log.slice(-60);
         save();
-        toast(`${c.stars || 1} star${(c.stars || 1) > 1 ? 's' : ''} for ${nameOf(s.meId)}`, `${c.title}: done.`);
+        toast(`${c.stars || 1} star${(c.stars || 1) > 1 ? 's' : ''} for ${nameOf(c.who)}`, `${c.title}: done.`);
       }
       return true;
     }
@@ -775,8 +776,11 @@ export function homeSubmit(form, kind) {
       const idea = MEAL_IDEAS.find(([n]) => n.toLowerCase() === title.toLowerCase());
       if (idea) ing = idea[1].split(/\s*,\s*/);
     }
+    // A new dinner shouldn't keep the last one's ingredients.
+    const old = mealOn(day);
+    const same = old && !touched(form, 'title');
     snapshot();
-    setMeal(day, title, ing);
+    setMeal(day, same ? old.title : title, touched(form, 'ingredients') || !old?.ingredients?.length ? ing : same ? old.ingredients : undefined);
     forceCloseSheet(); save();
     return true;
   }
@@ -786,7 +790,7 @@ export function homeSubmit(form, kind) {
     snapshot();
     const data = { title: capital(title), who: form.who.value, every: form.every.value, stars: Math.max(1, Math.min(5, +form.stars.value || 1)) };
     const c = form.dataset.id && s.items.find((x) => x.id === form.dataset.id);
-    if (c) Object.assign(c, data); else s.items.push({ id: uid(), kind: 'chore', log: [], ...data });
+    if (c) Object.assign(c, onlyTouched(form, data)); else s.items.push({ id: uid(), kind: 'chore', log: [], ...data });
     forceCloseSheet(); save(); toast('Saved', '', { undo: true });
     return true;
   }

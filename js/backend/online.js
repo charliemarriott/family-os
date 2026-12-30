@@ -4,7 +4,7 @@
 // Everything works from a copy on this phone, so it opens and can be changed
 // with no signal. Changes are sent a moment later and mixed with everyone else's.
 
-import { diff, merge, same, byId } from './sync.js';
+import { changeList, merge, same, byId } from './sync.js';
 import { TABLES, NAMES, iso, ms } from './rows.js';
 
 const COPY = 'familyos.online.copy';
@@ -94,12 +94,7 @@ export function createOnlineBackend({ google = false } = {}) {
   function changes(rows) {
     const out = {};
     for (const t of NAMES) {
-      const { inserts, updates, removes } = diff(base[t], rows[t]);
-      const list = [
-        ...inserts.map(({ id, ...row }) => ({ op: 'insert', id, row })),
-        ...updates.map(({ id, patch, old }) => ({ op: 'update', id, patch, was: old.status })),
-        ...removes.map((id) => ({ op: 'remove', id })),
-      ];
+      const list = changeList(base[t], rows[t]);
       if (list.length) out[t] = list;
     }
     return out;
@@ -112,7 +107,9 @@ export function createOnlineBackend({ google = false } = {}) {
     const out = {};
     for (const t of NAMES) {
       const remote = byId(JSON.parse(JSON.stringify(data.tables[t].map((r) => TABLES[t].toRow(TABLES[t].fromRow(r))))));
-      out[t] = [...merge(sent[t], now[t], remote).values()].map(TABLES[t].fromRow);
+      // A separate copy: if the app's data shared lists with `base`, adding to one
+      // would change both, and it would look like there was nothing to send.
+      out[t] = JSON.parse(JSON.stringify([...merge(sent[t], now[t], remote).values()])).map(TABLES[t].fromRow);
       base[t] = remote;
     }
     // Who has an account isn't something the app can change, so it isn't synced.
@@ -197,7 +194,7 @@ export function createOnlineBackend({ google = false } = {}) {
         return user;
       } catch (e) {
         if (e.signedOut) { if (copy && !copy.dirty) dropCopy(); return null; }
-        if (e instanceof Offline && copy) { user = copy.user; return user; }
+        if (e instanceof Offline && copy) { this.noSignal = true; user = copy.user; return user; }
         throw e;
       }
     },
@@ -251,7 +248,10 @@ export function createOnlineBackend({ google = false } = {}) {
     async loadFamily() {
       const copy = readCopy();
       const mine = copy && copy.user?.id === user?.id && copy.family ? copy : null;
+      // We've only just tried and got nowhere, so open the saved copy rather than wait again.
+      const noSignal = this.noSignal; this.noSignal = false;
       try {
+        if (noSignal && mine) throw new Offline();
         const data = this.loaded || await call('load');
         this.loaded = null;
         user = data.user;

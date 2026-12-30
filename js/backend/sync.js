@@ -28,6 +28,37 @@ export function diff(base, local) {
   return { inserts, updates, removes };
 }
 
+// The same, as the server wants it. `was` and `from` say what it was changed from.
+export function changeList(base, local) {
+  const { inserts, updates, removes } = diff(base, local);
+  return [
+    ...inserts.map(({ id, ...row }) => ({ op: 'insert', id, row })),
+    ...updates.map(({ id, patch, old }) => ({ op: 'update', id, patch, was: old.status, from: Object.fromEntries(Object.keys(patch).filter((k) => PARTS[k]).map((k) => [k, old[k]])) })),
+    ...removes.map((id) => ({ op: 'remove', id })),
+  ];
+}
+
+// Some columns hold several things at once, so they're mixed part by part:
+// ticking a chore on one phone and renaming it on another keeps both.
+// `old` is what the change was made from.
+function mergeList(old, ours, theirs) {
+  const has = (list, x) => (list || []).some((y) => same(x, y));
+  return [...(theirs || []).filter((x) => has(ours, x) || !has(old, x)), ...(ours || []).filter((x) => !has(old, x) && !has(theirs, x))];
+}
+const plain = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+function mergeData(old, ours, theirs) {
+  const out = { ...theirs };
+  for (const k of new Set([...Object.keys(old || {}), ...Object.keys(ours)])) {
+    if (same(ours[k], old?.[k])) continue;
+    if (k === 'log') out[k] = mergeList(old?.[k], ours[k], theirs[k]);
+    else if (ours[k] === undefined) delete out[k];
+    else if (plain(old?.[k]) && plain(ours[k]) && plain(theirs[k])) out[k] = mergeData(old[k], ours[k], theirs[k]);
+    else out[k] = ours[k];
+  }
+  return out;
+}
+export const PARTS = { data: mergeData, skips: mergeList };
+
 // What to show after fetching: their changes, plus ours that haven't been sent.
 export function merge(base, local, remote) {
   const out = new Map();
@@ -38,7 +69,7 @@ export function merge(base, local, remote) {
     // Once a message has been answered, a phone that was offline can't reopen it.
     if (theirs.status === 'done' && 'chases' in theirs && old.status !== 'done') { out.set(id, theirs); continue; }
     const row = { ...theirs };
-    for (const k of Object.keys(ours)) if (!same(ours[k], old[k])) row[k] = ours[k];
+    for (const k of Object.keys(ours)) if (!same(ours[k], old[k])) row[k] = PARTS[k] ? PARTS[k](old[k], ours[k], theirs[k]) : ours[k];
     out.set(id, row);
   }
   // New here and not sent yet. If it was in `base`, someone else deleted it.

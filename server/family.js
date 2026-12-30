@@ -3,6 +3,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { query, transaction } from './db.js';
+import { PARTS, same } from '../js/backend/sync.js';
 
 export class Refused extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }
@@ -249,7 +250,13 @@ async function apply(c, me, table, change) {
     }
     if (table === 'items' && cols.kind === 'found') cols.data = { ...cols.data, by: me.personId };
     if (table === 'memories') { cols.owner_user = me.userId; cols.owner_person = me.personId; }
-    await insert(c, table, me.familyId, change.id, cols);
+    if (!await insert(c, table, me.familyId, change.id, cols) && cols.kind === 'meal') {
+      // Two people planned the same night. The first one stays, and the second is told.
+      const { rows: [m] } = await c.query('select data from items where family_id = $1 and id = $2', [me.familyId, change.id]);
+      if (m && !same(m.data, cols.data)) throw new Refused('Someone has already planned that dinner.');
+    }
+    // Undoing a delete puts the same thing back, so it's not deleted any more.
+    await c.query('delete from trash where family_id = $1 and kind = $2 and id = $3 and (owner_user is null or owner_user = $4)', [me.familyId, table, change.id, me.userId]);
   } else if (change.op === 'update') {
     const cols = clean(table, change.patch, { partial: true });
     if (table === 'relays') {
@@ -260,6 +267,16 @@ async function apply(c, me, table, change) {
         for (const k of ANSWER) delete cols[k];
       }
       if (r.from_person !== me.personId) for (const k of WORDING) delete cols[k];
+    }
+    // Phones say what they changed it from, so someone else's change to another part is kept.
+    const parts = Object.keys(cols).filter((k) => PARTS[k] && change.from?.[k] && typeof change.from[k] === 'object');
+    if (parts.length) {
+      const { rows: [now] } = await c.query(`select ${parts.join(', ')} from ${table} where ${SEE[table]}${uses(SEE[table], 2)}${uses(SEE[table], 3)} and id = $4`, [...who, change.id]);
+      if (!now) return;
+      for (const k of parts) {
+        cols[k] = PARTS[k](change.from[k], cols[k], now[k]);
+        if (!TABLES[table][k](cols[k])) throw new Refused(`${table}: bad ${k}`);
+      }
     }
     const keys = Object.keys(cols);
     if (!keys.length) return;

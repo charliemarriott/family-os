@@ -250,7 +250,12 @@ export function showPickPerson(backend, loaded, { onReady }) {
   screen().onclick = async (ev) => {
     const b = ev.target.closest('[data-pick]');
     if (!b) return;
-    try { await backend.claimPerson(b.dataset.pick); onReady(); } catch (e) { errorBox(e.message); }
+    try { await backend.claimPerson(b.dataset.pick); onReady(); } catch (e) {
+      // Someone else may have just picked them, so show who's left.
+      const fresh = await backend.loadFamily().catch(() => null);
+      if (fresh?.family) showPickPerson(backend, fresh, { onReady });
+      errorBox(e.message);
+    }
   };
   $('#newPerson').onsubmit = async (ev) => {
     ev.preventDefault();
