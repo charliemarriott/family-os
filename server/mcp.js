@@ -13,8 +13,9 @@ import { limit } from './limit.js';
 import { Refused, loadFamily, membership, saveChanges } from './family.js';
 import { wall, fromWall, dayStart, dayKey, occurrencesIn, REPEATS } from '../js/shared/recur.js';
 import { clashes, clashText } from '../js/shared/clash.js';
-import { needsLift, liftFor, liftId, liftsToSort } from '../js/shared/lifts.js';
+import { needsLift, liftFor, liftId } from '../js/shared/lifts.js';
 import { kitOn, renewals, runsOut } from '../js/shared/routines.js';
+import { spot, sortedId } from '../js/shared/ahead.js';
 import { isYes } from '../js/shared/chase.js';
 import { aisleFor } from '../js/shared/aisles.js';
 
@@ -152,29 +153,32 @@ function messagesFor(f, now) {
   };
 }
 
-// What someone should deal with in the coming week.
-function toSort(f, now, end) {
-  return [
-    ...clashes(f.people, f.events, now, end, TZ, f.items).map((c) => ({ at: c.start, problem: clashText(c, f.nameOf), events: c.events.map((e) => ({ id: e.id, date: dayKey(e.start, TZ), title: e.title })) })),
-    ...liftsToSort(f.people, f.events, f.items, now, end, TZ).map((e) => ({ at: e.start, problem: `Nobody is down to take ${e.people.map(f.nameOf).join(' and ')} to ${e.title}`, events: [{ id: e.id, date: dayKey(e.start, TZ), title: e.title }] })),
-  ].sort((a, b) => a.at - b.at).slice(0, 20).map(({ at, ...x }) => ({ when: spoken(at), ...x }));
-}
+// What needs dealing with, the same list as on Today in the app.
+const at = (t) => (t == null ? null : +new Date(t));
+const problems = (f, now) => spot({
+  people: f.people, events: f.events, items: f.items,
+  relays: f.relays.map((r) => ({ id: r.id, from: r.from_person, to: r.to_person, kind: r.kind, text: r.text, status: r.status, reply: r.reply, action: r.action, deliveredAt: at(r.delivered_at) })),
+}, f.me.personId, now, TZ, { group: false });
+const toSort = (f, now) => problems(f, now).slice(0, 25).map((p) => {
+  const events = [...new Map(p.fixes.filter((x) => x.event).map((x) => [x.event, { id: x.event, date: dayKey(x.at ?? p.start, TZ) }])).values()];
+  return { id: sortedId(p.key), when: spoken(p.start), problem: p.title, why: p.why, ...(p.urgent ? { urgent: true } : {}), ideas: p.fixes.map((x) => x.label), ...(events.length ? { events } : {}), ...(p.sorted ? { can_mark_sorted: true } : {}) };
+});
 
 const LOOK = {
   catch_up: {
     title: 'Catch up on the family',
-    description: 'Start here. Today’s date, who is in the family, today and tomorrow, problems to sort this week, messages waiting, dinners, what to take, chores and things running out. Enough for a morning summary in one go.',
+    description: 'Start here. Today’s date, who is in the family, today and tomorrow, problems to sort out with ideas for each, messages waiting, dinners, what to take, chores and things running out. Enough for a morning summary in one go.',
     input: {},
     async run(f) {
       const now = Date.now(); const me = f.me.personId;
-      const [d0, d1, d2, week] = [0, 1, 2, 8].map((n) => dayStart(now, TZ, n));
+      const [d0, d1, d2] = [0, 1, 2].map((n) => dayStart(now, TZ, n));
       const { waiting_for_you: waiting, you_sent: sent } = messagesFor(f, now);
       const dinner = (ms) => f.items.find((x) => x.kind === 'meal' && x.date === dayKey(ms, TZ))?.title ?? 'not planned';
       const take = (ms) => kitOn(ms, f.items, f.events, f.people, TZ).map((x) => `${f.nameOf(x.who)}: ${x.title}`);
       return {
         ...today(now), you_are_acting_for: f.nameOf(me), family: f.people.map((p) => ({ name: p.name, role: p.role })),
         today_events: calendar(f, d0, d1).map(f.show), tomorrow_events: calendar(f, d1, d2).filter((e) => e.start >= d1 || e.allDay).map(f.show),
-        needs_sorting_this_week: toSort(f, now, week),
+        needs_sorting: toSort(f, now),
         messages_waiting_for_you: waiting, answers_to_you: sent.filter((r) => r.reply),
         dinner: { today: dinner(d0), tomorrow: dinner(d1) }, to_take: { today: take(d0), tomorrow: take(d1) },
         your_chores: f.items.filter((x) => x.kind === 'chore' && x.who === me && !choreDone(x, now)).map((x) => ({ title: x.title, due: x.every === 'day' ? 'today' : 'this week' })),
@@ -450,6 +454,19 @@ const CHANGE = {
       const e = onDay(f, a.id, a.date);
       const by = /^(nobody|no.?one|none)/i.test(a.who.trim()) ? 'none' : f.findPerson(a.who);
       return { changes: { items: [liftChange(f, e, by)] }, result: { event: e.title, date: a.date, taken_by: by === 'none' ? 'no lift needed' : f.nameOf(by) } };
+    },
+  },
+  mark_sorted: {
+    title: 'Mark a problem as sorted',
+    description: 'Clears something from needs_sorting for the whole family, once the person says it’s dealt with. Not for lifts: say who is taking them instead.',
+    input: { id: z.string().describe('From needs_sorting in catch_up') },
+    async run(f, a) {
+      const now = Date.now(); const p = problems(f, now).find((x) => sortedId(x.key) === a.id);
+      if (!p) return { result: { already_sorted: true } };
+      if (!p.sorted) throw new Refused(p.kind === 'lift' ? 'Say who’s taking them with who_is_taking_them, or ask someone with message_family.' : 'That one clears by itself once it’s done.');
+      const data = { by: f.me.personId, title: p.title.slice(0, 120), until: p.forever ? now + 180 * DAY : p.start + 2 * DAY };
+      const old = f.items.some((x) => x.id === a.id);
+      return { changes: { items: [old ? { op: 'update', id: a.id, patch: { data } } : { op: 'insert', id: a.id, row: { kind: 'sorted', data } }] }, result: { sorted: p.title } };
     },
   },
   add_shopping: {

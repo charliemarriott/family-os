@@ -309,7 +309,7 @@ test('someone’s own assistant (Muse) can use Family OS as them', options, asyn
 
   // Muse may use either the older or the newer version of the standard.
   const old = await connect(key, OldClient, OldTransport);
-  assert.ok((await old.listTools()).tools.length === 18);
+  assert.ok((await old.listTools()).tools.length === 19);
   assert.equal((await old.use('catch_up')).you_are_acting_for, 'jo');
   await old.close();
 
@@ -442,7 +442,15 @@ test('someone’s own assistant (Muse) can use Family OS as them', options, asyn
   const soon = new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 10);
   await addOne({ title: 'Judo', start: `${soon}T16:00`, people: 'sam' });
   const up = await muse.use('catch_up');
-  assert.ok(up.needs_sorting_this_week.some((x) => /Nobody is down to take sam to Judo/.test(x.problem)));
+  const judo = up.needs_sorting.find((x) => x.problem === 'Nobody’s taking sam to Judo');
+  assert.ok(judo.ideas.includes('I’ll take them') && judo.events[0].id);
+  await assert.rejects(muse.use('mark_sorted', { id: judo.id }), /who_is_taking_them/);
+  await addOne({ title: 'Dentist', start: `${soon}T16:00`, people: 'jo' });
+  await addOne({ title: 'Vet', start: `${soon}T16:15`, people: 'jo' });
+  const twice = (await muse.use('catch_up')).needs_sorting.find((x) => /Dentist and Vet/.test(x.problem));
+  assert.ok(twice.can_mark_sorted);
+  await muse.use('mark_sorted', { id: twice.id });
+  assert.equal((await muse.use('catch_up')).needs_sorting.some((x) => x.id === twice.id), false);
   assert.deepEqual(up.answers_to_you.filter((x) => x.text === 'about the car'), []); // that one was removed
   const looker = await connect((await sam.call('assistant/new', { canChange: false })).key);
   assert.match(looker.getInstructions(), /can only look/);
