@@ -111,6 +111,20 @@ const MEAL_IDEAS = [
   ['Salmon and rice', 'Salmon fillets, Rice, Broccoli'], ['Carbonara', 'Spaghetti, Bacon, Eggs, Parmesan'],
 ];
 
+// Dinners to suggest: the family's own favourites first, then the usual ideas,
+// leaving out anything from the last ten days or already planned.
+export function dinnerIdeas(ref = now()) {
+  const since = ymd(addDays(startOfDay(ref), -10));
+  const recent = new Set(items('meal').filter((m) => m.date >= since).map((m) => m.title.toLowerCase()));
+  const times = new Map();
+  for (const m of items('meal').filter((x) => x.date < since)) times.set(m.title, (times.get(m.title) || 0) + 1);
+  const ours = [...times].sort((a, b) => b[1] - a[1]).map(([t]) => t);
+  const turn = new Date(ref).getDate() % MEAL_IDEAS.length; // not the same one every day
+  const all = [...new Set([...ours, ...MEAL_IDEAS.slice(turn).map(([t]) => t), ...MEAL_IDEAS.slice(0, turn).map(([t]) => t)])];
+  const left = all.filter((t) => !recent.has(t.toLowerCase()) && !/takeaway|eating out|out for/i.test(t));
+  return left.length ? left : all;
+}
+
 // ---------- Chores ----------
 function choreDone(c, ref = now()) {
   const today = ymd(ref);
@@ -284,10 +298,6 @@ export function homeNudges(personId, ref = now()) {
     if (c.every === 'day' || new Date(ref).getDay() >= 5 || new Date(ref).getDay() === 0) {
       out.push({ id: `chore-${c.id}-${ymd(ref)}`, tone: h >= 16 ? 'now' : 'soon', icon: 'check', title: c.title, detail: `${c.every === 'day' ? 'Today' : 'This week'} · ${c.stars || 1} star${(c.stars || 1) > 1 ? 's' : ''}`, link: 'home&chores', chore: c.id });
     }
-  }
-  const person = store.person(personId);
-  if (person?.role === 'parent' && h >= 14 && !mealOn(ref)) {
-    out.push({ id: `meal-${ymd(ref)}`, tone: 'soon', icon: 'meal', title: 'Nothing planned for dinner', detail: 'Pick something in Home, Meals', link: 'home&meals' });
   }
   for (const c of countdowns(ref).filter((x) => x.days <= 14 && x.auto && x.person !== personId)) {
     out.push({ id: `cd-${c.id}`, tone: 'soon', icon: 'gift', title: c.title, detail: `${daysText(c.days)}${c.days > 1 ? ' to go' : ''}. ${gifts(c.person).some((x) => x.bought) ? 'You’ve got a present sorted.' : gifts(c.person).length ? `${gifts(c.person).length} present idea${gifts(c.person).length > 1 ? 's' : ''} saved.` : 'Time to sort a present?'}`, link: 'home&countdowns' });

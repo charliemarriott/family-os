@@ -16,10 +16,11 @@ import {
   homeClick, homeSubmit, weatherPlace,
 } from './home.js';
 
-import { initCare, guideCard, linkedCalendarsCard, safetyRows, clashNudges, clashWith, careClick, careSubmit, isLinked, linkedName } from './care.js';
+import { initCare, guideCard, linkedCalendarsCard, safetyRows, clashWith, careClick, careSubmit, isLinked, linkedName } from './care.js';
 import { initRoutines, routineNudges, routineLines, routineClick, routineSubmit } from './routines.js';
 import { initGifts, giftClick, giftSubmit } from './gifts.js';
-import { initLifts, liftButtons, liftLabel, liftSection, liftClick } from './lifts.js';
+import { initAhead, renderAhead, aheadClick } from './ahead.js';
+import { initLifts, liftLabel, liftSection, liftClick } from './lifts.js';
 import { understand, withAnswer } from './understand.js';
 import { act, applyChange, ctxNow } from './act.js';
 import { readFiles } from './reader.js';
@@ -162,11 +163,10 @@ function nudgeHTML(n) {
     : n.chore ? `<button class="btn sm act" data-action="chore-toggle" data-id="${n.chore}">${I.check}Done</button>`
       : n.act ? `<button class="btn sm act" data-action="${n.act.action}" data-id="${esc(n.act.id)}" data-day="${n.act.day || ''}">${I.check}${n.act.label}</button>` : '';
   const tag = n.link ? `a href="#${n.link}"` : 'div';
-  return `<${tag} class="nudge ${n.tone}${n.lift ? ' has-row' : ''}">
+  return `<${tag} class="nudge ${n.tone}">
     <span class="ic">${I[n.icon] || I.bell}</span>
     <span class="tx"><strong>${esc(n.title)}</strong><span>${esc(n.detail)}</span></span>
     ${action}
-    ${n.lift ? liftButtons(n.lift) : ''}
   </${n.link ? 'a' : 'div'}>`;
 }
 
@@ -175,7 +175,7 @@ function renderToday() {
   const id = store.state.meId;
   const rd = fullRundown(id, t);
   const aiText = ui.aiRundown?.key === rundownKey() ? ui.aiRundown.text : '';
-  const nudges = [...clashNudges(id, t), ...nudgesFor(id, t), ...homeNudges(id, t), ...routineNudges(id, t)].sort((a, b) => (a.tone === 'now' ? 0 : 1) - (b.tone === 'now' ? 0 : 1));
+  const nudges = [...nudgesFor(id, t), ...homeNudges(id, t), ...routineNudges(id, t)].sort((a, b) => (a.tone === 'now' ? 0 : 1) - (b.tone === 'now' ? 0 : 1));
   const forMe = waitingForMe().filter((r) => r.kind !== 'remind');
   const todays = eventsFor(id, startOfDay(t), addDays(startOfDay(t), 1));
 
@@ -192,6 +192,7 @@ function renderToday() {
         </div>
       </article>
 
+      ${renderAhead(t)}
       ${foundCard()}
       ${guideCard(ui)}
       ${forMe.length ? `
@@ -205,7 +206,7 @@ function renderToday() {
     <div>
       <div class="section"><h2>Coming up</h2></div>
       <div class="nudges">
-        ${nudges.length ? nudges.slice(0, 8).map(nudgeHTML).join('') : '<div class="card empty">All clear. Nothing needs you right now.</div>'}
+        ${nudges.length ? nudges.slice(0, 8).map(nudgeHTML).join('') : '<div class="card empty">Nothing else coming up.</div>'}
       </div>
       <div class="section"><h2>At a glance</h2></div>
       ${todayExtras()}
@@ -380,6 +381,7 @@ function isStandalone() {
 
 // ---------- Ask (the assistant) ----------
 const suggestions = () => [
+  'What needs sorting?',
   'What’s on tomorrow?',
   'What’s everyone doing this weekend?',
   `What has ${eg().kid} got on this week?`,
@@ -1149,7 +1151,7 @@ function onClick(ev) {
   const relay = id ? store.state.relays.find((r) => r.id === id) : null;
   // Buttons inside a tappable card shouldn't also follow the card's link.
   if (el.tagName === 'BUTTON' && el.closest('a[href]')) ev.preventDefault();
-  if (homeClick(a, el, id, ui) || careClick(a, el, id) || liftClick(a, el, id) || routineClick(a, el, id) || giftClick(a, el, id) || museClick(a, el) || quickClick(a, el, id)) return;
+  if (aheadClick(a, el, id) || homeClick(a, el, id, ui) || careClick(a, el, id) || liftClick(a, el, id) || routineClick(a, el, id) || giftClick(a, el, id) || museClick(a, el) || quickClick(a, el, id)) return;
 
   switch (a) {
     case 'my-settings': location.hash = '#settings'; break;
@@ -1670,6 +1672,7 @@ async function start() {
   setupComposer();
   initHome({ render });
   initLifts(render);
+  initAhead({ render, openEvent: (id, at) => eventSheet(id, at) });
   initRoutines({ render });
   initGifts({ render });
   initQuick({ render: () => { if (running && !isTyping()) render(); }, openLetter: (x) => { emailSheet(x.text); emailPreview(x.text, x); } });

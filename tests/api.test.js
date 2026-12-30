@@ -72,6 +72,20 @@ test('others need the code, and can’t be someone who’s taken', options, asyn
   assert.equal((await sam.load()).personId, 'sam');
 });
 
+test('problems ticked off are shared, and one yes can cover several lifts', options, async () => {
+  await jo.load(); await sam.load();
+  const row = { kind: 'sorted', data: { by: 'jo', title: 'A clash', until: Date.now() + 864e5 } };
+  assert.equal((await jo.sync({ items: [add('s-abc123', row)] })).refused, 0);
+  assert.ok((await sam.load()).tables.items.some((x) => x.id === 's-abc123' && x.kind === 'sorted'));
+  assert.equal((await jo.sync({ items: [{ op: 'remove', id: 's-abc123' }] })).refused, 0);
+  assert.ok(!(await db.query("select 1 from trash where id = 's-abc123'")).length); // nothing to bring back
+  const start = Date.parse('2030-01-01T10:00:00Z');
+  const lifts = (list) => relay('jo', 'sam', { text: 'if you can take them', action: { type: 'lifts', start, list } });
+  assert.equal((await jo.sync({ relays: [add('many', lifts([{ event: 'a', start }, { event: 'b', start }]))] })).refused, 0);
+  for (const bad of [[], undefined, [{ event: '../x', start }], [{ event: 'a', start: 'soon' }], [null]]) assert.equal((await jo.sync({ relays: [add('bad', lifts(bad))] })).refused, 1);
+  await jo.sync({ relays: [{ op: 'remove', id: 'many' }] });
+});
+
 test('other websites can’t use someone’s sign-in', options, async () => {
   assert.equal((await jo.call('sync', {}, { headers: { Origin: 'https://evil.example' } })).status, 403);
   assert.equal((await jo.call('sync', {}, { headers: { 'Content-Type': 'text/plain' } })).status, 415);

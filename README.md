@@ -105,6 +105,13 @@ personal agents and photo storage.
 - **A yes gets things done.** `can Dad pick me up from the station Friday 5pm?`
   goes into the calendar by itself when Dad says yes. "Yes, but..." doesn't.
 - **Unanswered questions** are asked again, twice at most, and the asker is told.
+- **Needs sorting**, at the top of Today: lifts nobody's doing, clashes, too little
+  time between two places, no school with nobody free, tonight's dinner not bought,
+  party presents, and passports that run out around a trip. Each has a suggested fix
+  to take in one tap, and "Sorted" clears it for everyone. The rules are in
+  `js/shared/ahead.js`; the rundown and notifications use the same ones.
+- **Share out the lifts**: a fair split of the week, and one message for all of the
+  other parent's.
 - **The night before**, at 8pm: what's on, who's driving, what to bring and any
   lift nobody has taken. Nothing is sent when tomorrow is empty.
 - **School letters.** Take a photo, pick a PDF or paste one, and tick which of its

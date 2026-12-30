@@ -331,12 +331,16 @@ function liftChange(f, e, by) {
 // What a yes does, the same as tapping it in the app (carryOut in js/brain.js).
 function carryOut(f, r) {
   const x = r.action;
-  if (x.type === 'lift') {
-    const e = occurrencesIn(f.events, x.start, x.start + 1, TZ).find((y) => y.id === x.event && y.start === x.start);
-    if (!e) return { result: { note: 'That event has gone from the calendar.' } };
-    const by = liftFor(e, f.items, f.people, TZ);
-    if (by) return { result: { note: by === 'none' ? 'No lift is needed any more.' : `${f.nameOf(by)} is already taking them.` } };
-    return { changes: { items: [liftChange(f, e, f.me.personId)] }, result: { now_taking: f.show(e).people.join(' and '), to: e.title } };
+  if (x.type === 'lift' || x.type === 'lifts') {
+    const list = x.type === 'lift' ? [x] : x.list || [];
+    const found = list.map((l) => occurrencesIn(f.events, l.start, l.start + 1, TZ).find((y) => y.id === l.event && y.start === l.start)).filter(Boolean);
+    if (!found.length) return { result: { note: 'That event has gone from the calendar.' } };
+    // Whoever asked can hand over a lift of their own, but nobody else's.
+    const taken = (e) => { const by = liftFor(e, f.items, f.people, TZ); return by && by !== f.me.personId && by !== r.from_person ? by : null; };
+    const mine = found.filter((e) => !taken(e));
+    if (!mine.length) return { result: { note: taken(found[0]) === 'none' ? 'No lift is needed any more.' : `${f.nameOf(taken(found[0]))} is already taking them.` } };
+    const told = mine.map((e) => ({ now_taking: f.show(e).people.join(' and '), to: e.title }));
+    return { changes: { items: mine.map((e) => liftChange(f, e, f.me.personId)) }, result: told.length === 1 ? told[0] : { lifts: told } };
   }
   const id = `r-${r.id}`;
   if (x.type !== 'event' || !x.title || !(x.end > x.start) || f.events.some((e) => e.id === id || (e.start === x.start && e.title === x.title))) return {};

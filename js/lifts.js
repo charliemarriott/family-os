@@ -1,7 +1,7 @@
 // Family OS: who's taking the kids, on screen. The rules are in shared/lifts.js.
 
 import { store } from './store.js';
-import { now, nameOf, eventsFor, eventWhen, whoLabel, liftOf, wantsLift, setLift, askLift, liftAsked, findLiftEvent, fmtIn } from './brain.js';
+import { now, nameOf, eventsFor, eventWhen, whoLabel, liftOf, wantsLift, setLift, findLiftEvent } from './brain.js';
 import { esc, I, avatar, toast, markUndo, forceCloseSheet } from './ui.js';
 import { extractWhen, personByWord } from './parser.js';
 
@@ -10,16 +10,6 @@ export const initLifts = (render) => { rerender = render; };
 
 const parents = () => store.state.people.filter((p) => p.role === 'parent');
 const find = (id, at) => eventsFor('all', at, at + 1).find((e) => e.id === id && e.start === at);
-
-// Buttons on a "Coming up" card.
-export function liftButtons({ event, start, asked }) {
-  const b = (what, label, extra = '') => `<button class="btn sm" data-action="${what}" data-id="${esc(event)}" data-at="${start}" ${extra}>${label}</button>`;
-  return `<div class="row lift-row">
-    ${b('lift-set', 'I’ll take them', `data-by="${store.state.meId}"`)}
-    ${asked ? '' : parents().filter((p) => p.id !== store.state.meId).map((p) => b('lift-ask', `Ask ${esc(p.name)}`, `data-to="${p.id}"`)).join('')}
-    ${b('lift-set', 'No lift needed', 'data-by="none"')}
-  </div>`;
-}
 
 // The line under an event in a list.
 export function liftLabel(e) {
@@ -55,20 +45,10 @@ function set(e, by, always) {
   toast(...chosen(e, by, always), { undo: true });
 }
 
-function askFor(e, to) {
-  if (liftAsked(e)) { toast('You’ve already asked', 'I’ll tell you when they answer.'); return; }
-  markUndo(store.snapshot());
-  const r = askLift(e, to);
-  store.save(); rerender();
-  toast(r.status === 'queued' ? `I’ll ask ${nameOf(to)} ${fmtIn(r.deliverAt)}` : `Asked ${nameOf(to)}`, 'If they say yes, it’s sorted.', { undo: true });
-}
-
 export function liftClick(action, el, id) {
   if (!action.startsWith('lift-')) return false;
   const e = find(id, +el.dataset.at);
   if (!e) { toast('That’s not in the calendar any more'); return true; }
-  if (action === 'lift-set') set(e, el.dataset.by, false);
-  if (action === 'lift-ask') askFor(e, el.dataset.to);
   if (action === 'lift-pick') {
     const always = !!document.getElementById('liftAlways')?.checked;
     const again = el.getAttribute('aria-pressed') === 'true' && !always;

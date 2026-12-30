@@ -13,7 +13,7 @@ import { planFor, extractWhen, startOfDay, addDays, personByWord } from './parse
 import { understand, withAnswer } from './understand.js';
 import { act, ctxNow } from './act.js';
 import { aisleFor } from './shared/aisles.js';
-import { now, fmtTime, fmtDay, eventsFor, whoLabel, nameOf, createRelay, relayForSender, liftOf, wantsLift, setLift } from './brain.js';
+import { now, fmtTime, fmtDay, eventsFor, whoLabel, nameOf, createRelay, relayForSender, liftOf, wantsLift, setLift, problemsFor } from './brain.js';
 import { liftAction } from './lifts.js';
 import { REPEATS } from './shared/recur.js';
 import { homeContext, addShopping, setMeal, mealOn, starsThisWeek, countdowns } from './home.js';
@@ -98,6 +98,8 @@ export function buildContext(personId = store.state.meId) {
     lines.push('\nThings Family OS remembers:');
     for (const m of mems) lines.push(`- (about ${m.about}) ${m.text}`);
   }
+  const todo = problemsFor(personId, t, { group: false });
+  if (todo.length) lines.push(`\nNeeds sorting out (they can do it on Today, under Needs sorting): ${todo.slice(0, 12).map((p) => p.say).join(' ')}`);
   lines.push(homeContext());
   return lines.join('\n');
 }
@@ -323,6 +325,14 @@ function answerQuestion(text) {
     return { reply: list.slice(-5).map((x) => x.text).join(' '), actions: [] };
   }
 
+  // "What needs sorting?", "have I forgotten anything?"
+  if (/\b(?:(?:needs?|to|left to) (?:be )?(?:sort(?:ed|ing)?|do(?:ing|ne)?|fix(?:ed|ing)?)|forgotten|forgetting|missed|missing|problems?|clash(?:es)?|worry|need to know|should i know)\b/.test(lower) && !/\b(?:shopping|chores?|jobs?|stars)\b/.test(lower)) {
+    const only = /\bclash/.test(lower);
+    const list = problemsFor(s.meId, t, { group: false }).filter((p) => !only || ['clash', 'tight'].includes(p.kind));
+    if (!list.length) return { reply: only ? 'No clashes in the next week.' : 'Nothing. Everything I can see is sorted.', actions: [] };
+    return { reply: `${list.slice(0, 4).map((p) => p.say).join(' ')}${list.length > 4 ? ` And ${list.length - 4} more.` : ''} You can sort ${list.length > 1 ? 'them' : 'it'} on Today.`, actions: [] };
+  }
+
   // Household questions.
   if (/\b(dinner|tea tonight|tea tomorrow|for tea|eating|meal plan)\b/.test(lower)) {
     const day = extractWhen(text, t, { loose: true }).date ?? startOfDay(t);
@@ -351,7 +361,7 @@ function answerQuestion(text) {
   }
 
   // "Who's taking Harry to football?"
-  if (/^who(?:['’]s| is| will)\b.*\b(taking|take|driving|drive|picking|collecting)\b/.test(lower)) {
+  if (/^who(?:['’]s| is| will)\b.*\b(taking|take|driving|drive|picking|collecting)\b/.test(lower) || /\b(?:needs? a lift|lifts?\b.*\b(?:sort|week|need)|who needs? (?:taking|picking up))/.test(lower)) {
     const all = eventsFor('all', t, t + 7 * DAY).filter((e) => e.start >= t && (wantsLift(e) || (liftOf(e) && liftOf(e) !== 'none')));
     const named = all.filter((e) => e.people.some((p) => new RegExp(`\\b${nameOf(p).toLowerCase()}\\b`).test(lower)) || (e.title.toLowerCase().match(/[a-z]{4,}/g) || []).some((w) => lower.includes(w)));
     const list = (named.length ? named : all).slice(0, 4);

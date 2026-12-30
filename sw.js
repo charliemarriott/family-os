@@ -6,8 +6,8 @@ const VERSION = 'familyos-v15';
 const READER = 'familyos-reader-1';
 const FILES = [
   './app.html', './css/app.css',
-  './js/app.js', './js/brain.js', './js/parser.js', './js/understand.js', './js/act.js', './js/store.js', './js/ui.js', './js/auth.js', './js/ai.js', './js/home.js', './js/care.js', './js/lifts.js', './js/routines.js', './js/gifts.js', './js/muse.js', './js/reader.js', './js/quick.js',
-  './js/shared/recur.js', './js/shared/ics.js', './js/shared/clash.js', './js/shared/lifts.js', './js/shared/routines.js', './js/shared/chase.js', './js/shared/aisles.js', './js/shared/words.js', './js/shared/reflow.js', './js/shared/usuals.js',
+  './js/app.js', './js/brain.js', './js/parser.js', './js/understand.js', './js/act.js', './js/store.js', './js/ui.js', './js/auth.js', './js/ai.js', './js/home.js', './js/care.js', './js/ahead.js', './js/lifts.js', './js/routines.js', './js/gifts.js', './js/muse.js', './js/reader.js', './js/quick.js',
+  './js/shared/recur.js', './js/shared/ics.js', './js/shared/clash.js', './js/shared/ahead.js', './js/shared/lifts.js', './js/shared/routines.js', './js/shared/chase.js', './js/shared/aisles.js', './js/shared/words.js', './js/shared/reflow.js', './js/shared/usuals.js',
   './js/backend/index.js', './js/backend/local.js', './js/backend/online.js', './js/backend/sync.js', './js/backend/rows.js',
   './manifest.webmanifest', './icons/favicon.svg', './icons/icon-192.png', './icons/apple-touch-icon.png',
 ];
