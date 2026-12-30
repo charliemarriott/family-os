@@ -161,3 +161,11 @@ test('a new start time keeps how long it lasts', (t) => {
   say('football starts at 4 tomorrow');
   assert.deepEqual([s.events[0].start, s.events[0].end], [at(7, 16), at(7, 17)]);
 });
+
+test('not being able to do any lifts that day offers each one', (t) => {
+  family(t);
+  const r = demoAnswer('I can’t do the lifts tomorrow');
+  assert.equal(r.choices[0].label, 'Sam to Football, 5pm');
+  say(r.choices[0].text);
+  assert.equal(store.state.relays[0].action.event, 'f');
+});

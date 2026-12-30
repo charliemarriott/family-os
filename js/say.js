@@ -6,7 +6,7 @@
 
 import { store, uid } from './store.js';
 import { extractWhen, startOfDay, addDays, atMinutes, personByWord } from './parser.js';
-import { now, fmtTime, fmtDay, nameOf, whoLabel, eventWhen, eventsFor, answer, liftOf, findLiftEvent } from './brain.js';
+import { now, fmtTime, fmtDay, nameOf, whoLabel, eventWhen, eventsFor, answer, liftOf, wantsLift, findLiftEvent } from './brain.js';
 import { choreDone, tickChore } from './home.js';
 import { clashWith, isLinked } from './care.js';
 import { away, isAway, freeParents, liftsBy } from './shared/lifts.js';
@@ -118,7 +118,9 @@ function cantTake(t) {
   const m = t.match(/^([\p{L}]+)\s+(?:can['’]?t|cannot|can not|won['’]?t be able to|(?:is|am)(?: not|n['’]t) able to)\s+(?:do\s+the\s+)?(take|drive|drop|collect|pick|fetch|get|do|run)\b\s*(.+)$/iu);
   const who = m && person(m[1]);
   if (!who || who.role !== 'parent') return null;
-  const e = findLiftEvent(m[3], extractWhen(m[3], now()).date);
+  const day0 = extractWhen(m[3], now()).date;
+  const e = findLiftEvent(m[3], day0);
+  if (!e && day0 !== null && /\blifts?\b/i.test(t)) return allLifts(t, who, day0);
   if (!e) return null;
   const by = liftOf(e);
   if (by === 'none') return null;
@@ -132,6 +134,16 @@ function cantTake(t) {
   if (!options.length) return null;
   const known = others.length === 1 ? ` ${others[0].id === s.meId ? 'You’re' : `${others[0].name} is`} ${free.some((p) => p.id === others[0].id) ? 'free' : 'busy'} then.` : '';
   return { ask: { question: `Who can take ${what} at ${fmtTime(e.start)} ${dayWord(e.start, now())}?${known}`, text: t, options: [...options, { label: 'Tell everyone', text: `tell everyone ${t}` }] } };
+}
+
+// "I can't do the lifts tomorrow": each one that's theirs or nobody's.
+function allLifts(t, who, day) {
+  const s = store.state;
+  const other = s.people.filter((p) => p.role === 'parent' && p.id !== who.id);
+  const list = eventsFor('all', day, addDays(day, 1)).filter((e) => e.start > now() && wantsLift(e) && [null, who.id].includes(liftOf(e)));
+  if (other.length !== 1 || other[0].id === s.meId || !list.length) return null;
+  const date = new Date(day).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }).replace(',', '');
+  return { ask: { question: `Which one shall I ask ${other[0].name} to do?`, text: t, options: [...list.slice(0, 4).map((e) => ({ label: `${whoLabel(e)} to ${e.title}, ${fmtTime(e.start)}`, text: `ask ${other[0].name} to take ${whoLabel(e)} to ${e.title} ${date} at ${fmtTime(e.start)}` })), { label: 'Tell everyone', text: `tell everyone ${t}` }] } };
 }
 
 // ---------- Finding what they mean ----------
