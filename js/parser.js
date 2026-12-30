@@ -541,6 +541,10 @@ function findPeople(text, people, meId) {
 // Who an event is for. "Lunch with Dad" is me and Dad; "we" is everyone.
 function whoIsIt(said, people, meId) {
   const text = said.replace(/\b(?:mother|father)[’']?s day\b/gi, '');
+  // "Dad has booked the dentist for Harry": Harry's, whoever rang up.
+  const booked = text.match(/\bbooked\b.*?\bfor\s+(.+)$/i);
+  const theirs = booked ? findPeople(booked[1], people, meId) : [];
+  if (theirs.length) return theirs;
   const found = findPeople(text, people, meId);
   if (!found.length && NO_SCHOOL.test(text) && kidsOf(people).length) return kidsOf(people);
   if (found[0] === 'all') return found;
@@ -981,7 +985,7 @@ function titleFrom(rest, people, meId) {
       .replace(/^(?:i|we|he|she|they)(?:['’]?(?:ve|re|m|s|ll)|\s+(?:have|has|am|are|is|will|had))\s+(?:(?:got|have|has|be|also)\s+)*(?=\S)/i, '')
       .replace(/^(?:the|a|an)\s+(?=\S)/i, '');
   }
-  const named = stripLeadingNames(t, people, meId);
+  const named = stripLeadingNames(t, people, meId).replace(/^(?:(?:has|have)\s+)?booked\s+(?:in\s+)?(?:(?:the|an?)\s+)?(?=\S)/i, '');
   // "Orthodontist Harry"
   const tail = named.match(/^(.*\S)\s+([\p{L}’']+)$/u);
   if (tail && personByWord(tail[2], people, meId) && new RegExp(`(?:${APPOINTMENT.source})$`, 'i').test(tail[1])) return tail[1];

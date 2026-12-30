@@ -993,7 +993,9 @@ function openShared() {
 let toAsk = []; // questions still to settle: [{ question, options, ask, rest, text, source }]
 
 // Works out everything that was typed, does what's clear and asks about the rest.
-function handleInput(text, source = 'text') {
+function handleInput(text, source = 'text', { answering = false } = {}) {
+  // A question they closed without answering was left on purpose, so it doesn't come back.
+  if (!answering) toAsk = [];
   const ctx = ctxNow();
   const before = store.snapshot();
   const said = [];
@@ -1037,7 +1039,7 @@ function settle(option) {
   const q = toAsk.shift();
   forceCloseSheet();
   if (option.event) pickedChange(option);
-  else handleInput(option.text, q.source);
+  else handleInput(option.text, q.source, { answering: true });
   if (toAsk.length && $('#sheet').hidden) askSheet();
 }
 

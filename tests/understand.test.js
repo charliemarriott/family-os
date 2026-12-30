@@ -48,6 +48,7 @@ const SAID = {
     ['parents evening thursday 6pm', 'event: Parents evening | mum | Thu 7/5 18:00-19:00'],
     ['Parents evening Thursday', 'event: Parents evening | mum | Thu 7/5'],
     ['mums birthday 12 march', 'event: Mum’s birthday | mum | Fri 12/3 | every year'],
+    ['Dad has booked the dentist for Harry on Friday at 9am', 'event: Dentist | harry | Fri 8/5 9:00-10:00'],
     ['harry birthday 3 june', 'event: Harry’s birthday | harry | Wed 3/6 | every year'],
     ['Dad\'s 50th 14 june', 'event: 50th | dad | Sun 14/6'],
     ['dinner at 7 tomorrow', 'event: Dinner | mum | Thu 7/5 19:00-20:00'],

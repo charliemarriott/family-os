@@ -87,6 +87,46 @@ test('who is free', (t) => {
   assert.doesNotMatch(say('when are we all free?'), /Saturday|Sunday/);
 });
 
+test('things said as done, in other words', (t) => {
+  for (const [text, want, reply] of [['Sam has done the hoovering', 'a', /Ticked off/], ['the stairs are hoovered', 'a', /Ticked off/], ['bins are done', '', /wasn’t on your lists/], ['the dentist is booked', '', /^(?!Good)/]]) {
+    const s = family(t, { items: [chore('a', 'Hoover the stairs', 'sam'), chore('b', 'Feed the dog', 'kit')] });
+    const out = say(text);
+    assert.equal(done(s), want, `${text} -> ${out}`);
+    assert.match(out, reply);
+    assert.equal(s.relays.length, 0, text);
+    t.mock.timers.reset();
+  }
+});
+
+test('saying it twice doesn’t tick off somebody else’s job', (t) => {
+  const s = family(t, { items: [chore('a', 'Hoover the stairs', 'sam'), chore('b', 'Hoover the lounge', 'kit')] });
+  say('Sam has done the hoovering');
+  assert.match(say('Sam has done the hoovering'), /ticked off already/);
+  assert.equal(done(s), 'a');
+});
+
+test('one person drops out of something for everyone', (t) => {
+  for (const text of ['Sam isn’t going to family lunch', 'Sam can’t make lunch on Sunday']) {
+    const s = family(t, { events: [ev('l', 'Family lunch', ['all'], at(10, 13))] });
+    const r = demoAnswer(text);
+    assert.match(r.reply, /Take Sam off this/, text);
+    applyChange(r.choices[0]);
+    assert.deepEqual(s.events[0].people, ['mum', 'dad', 'kit'], text);
+    t.mock.timers.reset();
+  }
+});
+
+test('dinner being late isn’t a new dinner', (t) => {
+  for (const text of ['dinner is an hour later tonight', 'dinner is late tonight', 'tea is half an hour earlier tonight']) {
+    const s = family(t, { items: [{ id: 'm', kind: 'meal', date: '2026-05-06', title: 'Curry', ingredients: [] }] });
+    const out = say(text);
+    assert.equal(s.items[0].title, 'Curry', `${text} -> ${out}`);
+    assert.equal(s.events.length, 2, text);
+    assert.match(out, /let everyone know/, text);
+    t.mock.timers.reset();
+  }
+});
+
 test('someone away can’t give lifts', () => {
   const f = ev('f', 'Football', ['sam'], at(7, 17));
   const gone = day('x', 'Away', ['dad'], 6, 3);

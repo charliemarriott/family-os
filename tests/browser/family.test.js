@@ -243,4 +243,13 @@ test('signing out with no signal warns before losing anything', options, async (
   assert.equal(await Harry.page.evaluate(() => Object.keys(localStorage).filter((k) => /pears/i.test(localStorage[k])).length), 0);
 });
 
+test('a question closed without answering doesn’t come back later', options, async () => {
+  await Mum.go('today');
+  assert.match(await Mum.say('Harry has a sore knee'), /What shall I do with that/);
+  await Mum.page.keyboard.press('Escape');
+  await Mum.say('Monty has a cold');
+  await Mum.tap('#sheet [data-action=settle] >> nth=0'); await Mum.page.waitForTimeout(80);
+  assert.equal(await Mum.page.isVisible('#sheet'), false);
+});
+
 test('nothing went wrong inside any page', options, () => assert.deepEqual(problems, []));

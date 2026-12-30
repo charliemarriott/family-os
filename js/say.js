@@ -17,14 +17,20 @@ const MIN = 60e3;
 const DAY = 864e5;
 const join = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
 const person = (w) => personByWord(w, store.state.people, store.state.meId);
-const stem = (w) => w.toLowerCase().replace(/(?:['’]s|s)$/, '');
+const stem = (w) => { const x = w.toLowerCase().replace(/(?:['’]s|s)$/, ''); return x.length > 6 ? x.replace(/(?:ing|ed)$/, '') : x; };
 const SMALL = /^(?:the|with|and|for|has|this|all|our|his|her|their|out|your|you|been|have|just|now|off|away|did|done|next|week|every|today|some|from|about|into)$/;
 const things = (text) => (text.toLowerCase().match(/[\p{L}’']{3,}/gu) || []).filter((w) => !SMALL.test(w) && !person(w)).map(stem);
 
 export function trySay(text, type) {
   const t = text.trim().replace(/[.!]+$/, '').replace(/^(?:hey|hi|ok|okay|oh|yes|sorry|just)[\s,]+/i, '');
   if (type === 'shop') return jobDone(t); // "I emptied the dishwasher", not "dishwasher tablets"
-  return jobDone(t) || cantTake(t) || notGoing(t, text) || newTime(t);
+  return jobDone(t) || cantTake(t) || notGoing(t, text) || newTime(t) || lateMeal(t);
+}
+
+// "Dinner's an hour later tonight": news for everyone, not something to eat.
+function lateMeal(t) {
+  if (!/^(?:(?:tonight['’]s|the)\s+)?(?:dinner|tea|lunch|supper|breakfast)(?:['’]s|\s+(?:is|will be))\s+[^?]*\b(?:late|later|early|earlier|ready)\b[^?]*$/i.test(t)) return null;
+  return { ask: { question: 'Shall I let everyone know?', text: t, options: [{ label: 'Tell everyone', text: `tell everyone ${t[0].toLowerCase()}${t.slice(1)}` }] } };
 }
 
 // ---------- "Harry's done the dishwasher" ----------
@@ -37,12 +43,12 @@ function jobDone(t) {
   const s = store.state;
   const ref = now();
   // "The dishwasher's done", "dog has been fed"
-  let who = null; let what = null;
+  let who = null; let what = null; let itself = false;
   let m = t.match(new RegExp(`^(?:([\\p{L}]+?)(?:['’](?:s|ve)|\\s+(?:has|have))\\s+(?:just\\s+|already\\s+|now\\s+)*(?:${DID}|${DID_WITH_HAS})|(?:([\\p{L}]+)\\s+)?(?:just\\s+)?${DID})\\s+(.+)$`, 'iu'));
   if (m && (!(m[1] || m[2]) || person(m[1] || m[2]))) { who = (m[1] || m[2]) ? person(m[1] || m[2]).id : null; what = m[3]; } else {
     m = t.match(new RegExp(`^(.+?)(?:['’]s| is| are| has been| have been)\\s+(?:all\\s+)?(?:been\\s+)?${DID}$`, 'i'));
     if (!m || person(m[1])) return null;
-    what = m[1];
+    what = m[1]; itself = true;
   }
   const jobs = s.items.filter((x) => x.kind === 'chore');
   const open = jobs.filter((x) => !choreDone(x, ref));
@@ -59,7 +65,12 @@ function jobDone(t) {
   const best = (list, title) => { const top = Math.max(0, ...list.map((x) => hits(title(x)))); return top ? list.filter((x) => hits(title(x)) === top) : []; };
   // Theirs first, or anyone's if they did somebody else's job.
   let found = best(open.filter((x) => x.who === (who || s.meId)), (x) => x.title);
-  if (!found.length) found = best(open, (x) => x.title);
+  if (!found.length) {
+    found = best(open, (x) => x.title);
+    // Their own is ticked already, so it isn't someone else's that they mean.
+    const own = best(jobs.filter((x) => x.who === (who || s.meId) && !open.includes(x)), (x) => x.title);
+    if (own.length && (!found.length || hits(own[0].title) >= hits(found[0].title))) return { said: [`${own[0].title} is ticked off already`, ''] };
+  }
   if (found.length === 1) {
     tickChore(found[0], ref);
     store.save();
@@ -75,7 +86,7 @@ function jobDone(t) {
   if (again.length) return { said: [`${again[0].title} is ticked off already`, ''] };
   // "I've fed the cat", when nobody was waiting for it.
   const w = extractWhen(t, ref, { loose: true });
-  return /^i(?:['’]?ve| have)\s/i.test(t) && w.date === null && w.minutes === null && !/\b(?:booked|bought|got|made|put|set)\b/i.test(t) ? { said: ['Good. That wasn’t on your lists, so there’s nothing to tick off', ''] } : null;
+  return (itself || /^i(?:['’]?ve| have)\s/i.test(t)) && w.date === null && w.minutes === null && !/\b(?:booked|bought|got|made|put|set)\b/i.test(t) ? { said: ['Good. That wasn’t on your lists, so there’s nothing to tick off', ''] } : null;
 }
 
 // "Has Harry done the dishwasher?"
@@ -150,13 +161,13 @@ function notGoing(t, text) {
   const who = m && person(m[1]);
   if (!who) return null;
   const r = search(m[2], text);
-  const list = matching(r).filter((e) => e.people.includes(who.id) && !(r.about && !things(r.about).length));
+  const list = matching(r).filter((e) => (e.people.includes(who.id) || e.people.includes('all')) && !(r.about && !things(r.about).length));
   if (!list.length) return null;
   const name = (e) => `${e.title}, ${eventWhen(e)}`;
   const once = (e) => e.repeat && oneDay(r);
   return { ask: {
     question: `Take ${who.id === store.state.meId ? 'you' : who.name} off this?`, text,
-    options: [...list.slice(0, 3).map((e) => ({ label: name(e), event: e.id, at: e.start, ...(isLinked(e) || (e.repeat && !once(e)) ? { op: 'open' } : e.people.length > 1 ? { op: 'leave', who: who.id, once: !!e.repeat } : { op: 'delete', once: !!e.repeat }) })), { label: 'Tell everyone', text: `tell everyone ${t}` }],
+    options: [...list.slice(0, 3).map((e) => ({ label: name(e), event: e.id, at: e.start, ...(isLinked(e) || (e.repeat && !once(e)) ? { op: 'open' } : e.people.length > 1 || e.people.includes('all') ? { op: 'leave', who: who.id, once: !!e.repeat } : { op: 'delete', once: !!e.repeat }) })), { label: 'Tell everyone', text: `tell everyone ${t}` }],
   } };
 }
 
@@ -217,7 +228,7 @@ export function applyChange(o) {
       s.events.push(now2);
     }
   }
-  if (o.op === 'delete') { if (!o.once) s.events = s.events.filter((x) => x.id !== e.id); } else if (o.op === 'leave') now2.people = now2.people.filter((p) => p !== o.who);
+  if (o.op === 'delete') { if (!o.once) s.events = s.events.filter((x) => x.id !== e.id); } else if (o.op === 'leave') now2.people = (now2.people.includes('all') ? s.people.map((p) => p.id) : now2.people).filter((p) => p !== o.who);
   else Object.assign(now2, { start: o.start, end: o.end, allDay: o.allDay });
   store.save();
   if (o.op === 'delete') return [`Taken out: ${e.title}`, o.once ? `Just ${fmtDay(o.at).replace(/^To/, 'to')}. The others are still there.` : ''];
