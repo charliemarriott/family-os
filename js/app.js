@@ -13,7 +13,7 @@ import { showSignIn, showFamilySetup, showPickPerson, showLoading, hideAuth, inv
 import { ask, checkServerAI, saveServerKey, aiMode, aiModeLabel, ownKey, testAI, aiRundown, FREE_ROUTER } from './ai.js';
 import {
   initHome, renderHome, renderKitchen, startKitchenClock, todayExtras, homeNudges, homeRundownLines,
-  homeClick, homeSubmit, weatherPlace,
+  homeClick, homeSubmit, weatherPlace, weatherAdvice,
 } from './home.js';
 
 import { initCare, guideCard, linkedCalendarsCard, safetyRows, clashWith, careClick, careSubmit, isLinked, linkedName } from './care.js';
@@ -92,8 +92,8 @@ const TITLES = { today: 'Today', calendar: 'Calendar', messages: 'Messages', hom
 // The rundown, plus weather, dinner, chores and countdowns.
 function fullRundown(id, t) {
   const rd = rundownFor(id, t);
-  const extra = [...homeRundownLines(id, t), ...routineLines(id, t)];
-  return { ...rd, lines: [...(extra[0]?.startsWith('Weather') ? [extra.shift()] : []), ...rd.lines, ...extra] };
+  // The first line is whatever matters most, then what the weather means for them.
+  return { ...rd, lines: [...rd.lines.slice(0, 1), ...weatherAdvice(id, t), ...rd.lines.slice(1), ...homeRundownLines(id, t), ...routineLines(id, t)] };
 }
 
 // `quiet` is for keeping up with the clock: it leaves the screen alone if nothing on it changed.

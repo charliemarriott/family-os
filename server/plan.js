@@ -9,6 +9,7 @@ import { clashes, clashText } from '../js/shared/clash.js';
 import { needsLift, liftFor, liftsToSort, liftsBy, bringNote } from '../js/shared/lifts.js';
 import { kitOn, isPacked, kitText, renewals, mentionToday, runsOut } from '../js/shared/routines.js';
 import { canChase, chaseGap, isYes } from '../js/shared/chase.js';
+import { weatherSays } from '../js/shared/weather.js';
 import { spot, worthSaying, fit } from '../js/shared/ahead.js';
 
 const MIN = 60e3;
@@ -45,7 +46,8 @@ function relayText(r, names) {
 
 // family: { people, events, relays, items }; members: [{ userId, personId, prefs }]
 // Returns { updates: [{ id, was, patch }], pushes: [{ userId, key, title, body, url }] }.
-export function planFamily({ people, events, relays, items = [] }, members, now, tz = 'Europe/London') {
+// `forecasts` is { personId: hours }, and only needed when wantsWeather says so.
+export function planFamily({ people, events, relays, items = [] }, members, now, tz = 'Europe/London', forecasts = {}) {
   const updates = [];
   const pushes = [];
   const names = Object.fromEntries(people.map((p) => [p.id, p.name]));
@@ -115,6 +117,7 @@ export function planFamily({ people, events, relays, items = [] }, members, now,
       : 'Nothing in your calendar today.'];
     const driving = liftsBy(person.id, people, events, items, d0, d1, tz);
     if (driving.length) parts.push(`You’re taking ${list(driving.slice(0, 3).map(lift))}.`);
+    parts.push(...weatherSays(forecasts[person.id], { people, events, items }, person.id, now, now, tz));
     const dinner = items.find((x) => x.kind === 'meal' && x.date === today);
     if (dinner) parts.push(`Dinner: ${dinner.title}.`);
     const kit = kitOn(now, items, events, people, tz).filter((x) => x.who === person.id && !isPacked(x, now, tz));
@@ -145,6 +148,8 @@ export function planFamily({ people, events, relays, items = [] }, members, now,
       // School bags: your own, and for parents the younger ones' too.
       const kit = kitOn(d1, items, events, people, tz).filter((x) => !isPacked(x, d1, tz) && (x.who === person.id || (person.role === 'parent' && byId[x.who].role !== 'parent' && !byId[x.who].independent)));
       if (kit.length) parts.push(kit.every((x) => x.who === person.id) ? `Pack ${list(kit.map((x) => x.title))}.` : `To pack. ${kitText(kit, (id) => names[id])}.`);
+      // The weather is only ever added to something, never a reason to buzz a phone.
+      if (parts.length) parts.splice(due.length ? Math.min(due.length, 2) + 1 : 1, 0, ...weatherSays(forecasts[person.id], { people, events, items }, person.id, d1, d1, tz));
       if (parts.length) push(person.id, 'pushTomorrow', `tomorrow-${today}`, due.length ? `Tomorrow: ${due.length === 1 ? 'one thing' : `${due.length} things`} to sort` : 'Tomorrow', fit(parts), 'today');
     }
   }
@@ -169,6 +174,12 @@ export function planFamily({ people, events, relays, items = [] }, members, now,
   }
   return { updates, pushes };
 }
+
+// Who is about to get a rundown or the night-before note.
+export const wantsWeather = (members, now, tz = 'Europe/London') => {
+  const { h } = wall(now, tz);
+  return members.filter((m) => (h === +(m.prefs?.rundownHour ?? 7) && m.prefs?.pushRundown !== false) || (h === EVENING_HOUR && m.prefs?.pushTomorrow !== false));
+};
 
 // The next moment planFamily would have something to do, or null for nothing in
 // the coming days. The server sleeps until then, so the free database can too.

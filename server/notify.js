@@ -3,7 +3,8 @@
 
 import { send } from '@vercel/queue';
 import { query, transaction, getSecret } from './db.js';
-import { planFamily, nextWake } from './plan.js';
+import { planFamily, nextWake, wantsWeather } from './plan.js';
+import { forecast, placesFor } from './weather.js';
 import { makeVapidKeys, sendPush } from './webpush.js';
 import { setRev } from './version.js';
 import { refreshFeeds, STALE } from './feeds.js';
@@ -77,7 +78,13 @@ async function alerts(familyId, now) {
     people: people.map((p) => ({ id: p.id, name: p.name, role: p.role, goodTimes: p.good_times, independent: p.independent })),
     events: events.map(event), relays: relays.map(relay), items: items.map((x) => ({ ...x.data, id: x.id, kind: x.kind })),
   };
-  const { updates, pushes } = planFamily(family, members, now);
+  const forecasts = {};
+  const wanted = wantsWeather(members, now);
+  if (wanted.length) {
+    const places = placesFor(members, family.people);
+    await Promise.all(wanted.filter((m) => places[m.personId]).map(async (m) => { forecasts[m.personId] = await forecast(places[m.personId], now); }));
+  }
+  const { updates, pushes } = planFamily(family, members, now, undefined, forecasts);
 
   if (updates.length) {
     const rev = await transaction(async (c) => {
