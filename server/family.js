@@ -22,8 +22,9 @@ const goodTimes = (v) => Array.isArray(v) && v.length <= 20 && v.every((w) => Ar
 
 // What saying yes to a message does. Other phones and assistants act on this, so check its shape.
 const moment = (v) => Number.isFinite(v) && Math.abs(v) < 2e14;
-const plan = (v) => json(4000)(v) && oneOf('lift', 'event')(v.type) && moment(v.start) && (v.end == null || moment(v.end))
-  && (v.title == null || typeof v.title === 'string') && (v.event == null || id(v.event)) && (v.people == null || (Array.isArray(v.people) && v.people.every(id)));
+const plan = (v) => json(4000)(v) && oneOf('lift', 'lifts', 'event')(v.type) && moment(v.start) && (v.end == null || moment(v.end))
+  && (v.title == null || typeof v.title === 'string') && (v.event == null || id(v.event)) && (v.people == null || (Array.isArray(v.people) && v.people.every(id)))
+  && (v.type !== 'lifts' || (Array.isArray(v.list) && v.list.length > 0 && v.list.length <= 30 && v.list.every((x) => id(x?.event) && moment(x.start))));
 
 const TABLES = {
   people: {
@@ -43,7 +44,7 @@ const TABLES = {
     action: maybe(plan),
   },
   memories: { about: id, text: text(2000), private: bool, owner_person: maybe(id), source: text(20), created_at: time },
-  items: { kind: oneOf('shop', 'meal', 'chore', 'countdown', 'lift', 'kit', 'renewal', 'gift'), data: json(20000) },
+  items: { kind: oneOf('shop', 'meal', 'chore', 'countdown', 'lift', 'kit', 'renewal', 'gift', 'sorted'), data: json(20000) },
 };
 const NAMES = Object.keys(TABLES);
 const JSONB = new Set(['good_times', 'data', 'action']);
@@ -269,7 +270,7 @@ async function apply(c, me, table, change) {
   } else if (change.op === 'remove') {
     const where = `${SEE[table]} ${REMOVE[table] || ''}`;
     const { rowCount, rows } = await c.query(`delete from ${table} as x where ${where}${uses(where, 2)}${uses(where, 3)} and id = $4 returning to_jsonb(x) as data`, [...who, change.id]);
-    if (rowCount && table !== 'relays' && !['shop', 'lift'].includes(rows[0].data.kind)) {
+    if (rowCount && table !== 'relays' && !['shop', 'lift', 'sorted'].includes(rows[0].data.kind)) {
       const { data } = rows[0];
       await c.query(`insert into trash (family_id, kind, id, data, owner_user, deleted_by) values ($1, $2, $3, $4, $5, $6)
         on conflict (family_id, kind, id) do update set data = excluded.data, owner_user = excluded.owner_user, deleted_by = excluded.deleted_by, deleted_at = now()`,

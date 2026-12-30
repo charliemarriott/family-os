@@ -828,3 +828,11 @@ body.sheet-open { overflow: hidden; }
 .choices { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
 .choices .btn { justify-content: flex-start; text-align: left; white-space: normal; }
 .found .check-this { color: var(--ink); font-weight: 600; }
+
+/* ---------- Needs sorting ---------- */
+.ahead .btn.ghost { flex: 0 0 auto; }
+.share-row { gap: 10px; }
+.share-who { display: flex; gap: 2px; flex: none; }
+.share-who button { min-width: 44px; min-height: 44px; display: grid; place-items: center; border-radius: 50%; opacity: .35; }
+.share-who button[aria-pressed="true"] { opacity: 1; outline: 2px solid var(--accent); outline-offset: -4px; }
+.share-who .none { font-size: 13px; font-weight: 600; opacity: .6; border-radius: 22px; }
