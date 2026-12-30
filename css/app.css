@@ -828,3 +828,9 @@ body.sheet-open { overflow: hidden; }
 .choices { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
 .choices .btn { justify-content: flex-start; text-align: left; white-space: normal; }
 .found .check-this { color: var(--ink); font-weight: 600; }
+/* Picking a photo or PDF */
+.file-btn { width: 100%; position: relative; }
+.file-btn input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 0; }
+.file-btn:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.file-btn.busy { opacity: .6; }
+#letterSay { margin: 8px 0 14px; }

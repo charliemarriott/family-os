@@ -38,11 +38,12 @@ export async function recover(auth, { email, code, password }) {
 }
 
 // After a password changes, a lost phone or a copied key must stop working too:
-// no more notifications there, and no assistant. Their own phone signs itself
+// no more notifications there, no assistant and no Siri. Their own phone signs itself
 // back up for notifications next time it opens.
 export async function cutOff(userId) {
   await query('delete from push_subscriptions where user_id = $1', [userId]);
   await query('delete from assistant_keys where user_id = $1', [userId]);
+  await query('delete from quick_keys where user_id = $1', [userId]);
 }
 
 // A recovery code opens the whole account, so making one needs the password.

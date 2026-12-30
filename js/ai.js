@@ -258,7 +258,7 @@ export function applyActions(actions, source = 'ai') {
 
 // ---------- The demo brain (no AI) ----------
 // Does everything that was asked, and answers any questions, in one reply.
-function demoAnswer(text, last) {
+export function demoAnswer(text, last) {
   const ctx = ctxNow();
   // "Thursday 3pm", in answer to "When is the dentist?"
   if (last?.pending) {
@@ -360,7 +360,8 @@ function answerQuestion(text) {
   }
   const who = s.people.find((p) => new RegExp(`\\b${p.name.toLowerCase()}\\b`).test(lower))
     || (/\b(mum|mom)\b/.test(lower) && store.person('mum')) || (/\bdad\b/.test(lower) && store.person('dad'));
-  const pid = /\b(everyone|family|we|us)\b/.test(lower) ? 'all' : who?.id || s.meId;
+  // "What's on tomorrow?" is about the family. "What am I doing?" is about you.
+  const pid = /\b(everyone|family|we|us)\b/.test(lower) || (!who && /^(?:so )?(?:what['’]?s|what is|anything|is there anything) (?:on|happening|coming up|planned)\b/.test(lower) && !/\b(?:i|my|me|i['’]?m)\b/.test(lower)) ? 'all' : who?.id || s.meId;
   const label = pid === 'all' ? 'the family' : pid === s.meId ? 'you' : nameOf(pid);
 
   // "when is the dentist?", "what time is football tomorrow?"

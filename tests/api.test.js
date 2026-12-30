@@ -510,3 +510,65 @@ test('when the owner leaves someone takes over, and the last one out clears up',
   assert.deepEqual(await db.query('select count(*)::int as n from families'), [{ n: 0 }]);
   assert.deepEqual(await db.query('select count(*)::int as n from events'), [{ n: 0 }]);
 });
+
+test('Siri and Share: adds things as you, and only you', options, async () => {
+  const say = async (body, h = {}) => { const r = await fetch(`${origin}/api/say`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...h }, body: JSON.stringify(body) }); return [r.status, await r.text()]; };
+  const q = new Phone(); const other = new Phone();
+  await db.query('delete from families');
+  const phone = new Phone();
+  assert.equal((await phone.call('signup', { email: 'quick@example.com', password: 'password1', name: 'Kim', code: 'SETUP-TEST' })).status, 200);
+  await phone.call('family/create', { name: 'Quick', code: 'SETUP-TEST', members: [{ ...person('kim', 'parent'), name: 'Kim' }] });
+  await phone.call('family/claim', { personId: 'kim' });
+  const d = await phone.load(); const who = d.tables.people[0];
+  assert.equal((await q.call('quick')).status, 401);
+  const { key } = await phone.call('quick/new', {});
+  assert.match(key, /^fq_[0-9a-f]{48}$/);
+  assert.deepEqual((await say({ key: `fq_${'0'.repeat(48)}`, text: 'we need milk' }))[0], 401);
+  assert.equal((await say({ text: 'we need milk' }))[0], 401);
+  assert.equal((await say({ key: { $ne: 1 }, text: 'we need milk' }))[0], 401);
+
+  assert.match((await say({ key, text: 'we need milk and eggs' }))[1], /^Added to the shopping list: Milk, Eggs/);
+  assert.match((await say({ key, text: `${who.name} dentist on 5 march at 3pm` }))[1], /Dentist .*5 Mar.*3pm/i);
+  await say({ key, text: 'Kim haircut on 5 june at 3pm' }); // summer time
+  let now = await phone.load();
+  assert.equal(new Date(now.tables.events.find((x) => x.title === 'Haircut').start_at).toISOString().slice(5, 16), '06-05T14:00');
+  const e = now.tables.events.find((x) => x.title === 'Dentist' && x.source === 'text');
+  assert.equal(new Date(e.start_at).toISOString().slice(5, 16), '03-05T15:00');
+  assert.equal(now.tables.items.filter((x) => ['Milk', 'Eggs'].includes(x.data.text)).length, 2);
+  assert.match((await say({ key, text: 'when is the dentist?' }))[1], /Dentist is .*5 Mar/i);
+  assert.match((await say({ key, text: 'cancel the dentist' }))[1], /in the app/);
+  assert.ok((await phone.load()).tables.events.some((x) => x.id === e.id));
+  assert.equal((await say({ key, text: '' }))[0], 200);
+  assert.equal((await say({ key, text: 'x'.repeat(16000) }))[1].slice(0, 15), 'That’s too long');
+
+  // A letter waits to be checked, and nobody else sees it.
+  const letter = 'Dear parents,\n\nThe Year 5 trip to the museum is on Tuesday 12 January 2027 from 9am to 3pm.\n\nParents’ evening is on Thursday 21 January 2027 at 4pm.\n\nThank you, the office';
+  assert.match((await say({ key, text: letter }))[1], /^Found 2 things/);
+  assert.match((await say({ key, text: letter }))[1], /already shared/);
+  now = await phone.load();
+  const f = now.tables.items.find((x) => x.kind === 'found');
+  assert.equal(f.data.by, d.personId); assert.equal(f.data.n, 2);
+  assert.ok(!now.tables.events.some((x) => /museum/.test(x.title)));
+  const code2 = (await db.query('select invite_code from families'))[0].invite_code;
+  assert.equal((await other.call('signup', { email: 'quick-other@example.com', password: 'password1', name: 'Pat', code: code2 })).status, 200);
+  await other.call('family/join', { code: code2 });
+  await other.call('family/claim', { person: person('pat') });
+  const theirs = await other.load();
+  assert.equal(theirs.personId, 'pat');
+  assert.ok(!theirs.tables.items.some((x) => x.kind === 'found'));
+  await other.sync({ items: [{ op: 'remove', id: f.id }] });
+  assert.ok((await phone.load()).tables.items.some((x) => x.id === f.id));
+  // Can't leave one for somebody else, either.
+  await other.sync({ items: [add('planted', { kind: 'found', data: { by: d.personId, text: 'hello', title: 'x', n: 1, at: 1 } })] });
+  assert.ok(!(await phone.load()).tables.items.some((x) => x.id === 'planted'));
+
+  // Private memories aren't read out.
+  await phone.sync({ memories: [add('hush', memory({ text: 'the surprise is a trampoline', owner_person: d.personId }))] });
+  assert.doesNotMatch((await say({ key, text: 'what do you remember?' }))[1], /trampoline/);
+
+  const next = (await phone.call('quick/new', {})).key;
+  assert.equal((await say({ key, text: 'we need tea' }))[0], 401);
+  assert.equal((await say({ key: next, text: 'we need tea' }))[0], 200);
+  await phone.call('quick/remove', {});
+  assert.equal((await say({ key: next, text: 'we need tea' }))[0], 401);
+});

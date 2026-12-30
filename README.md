@@ -107,7 +107,11 @@ personal agents and photo storage.
 - **Unanswered questions** are asked again, twice at most, and the asker is told.
 - **The night before**, at 8pm: what's on, who's driving, what to bring and any
   lift nobody has taken. Nothing is sent when tomorrow is empty.
-- **School letters.** Paste one and tick which of its dates to keep.
+- **School letters.** Take a photo, pick a PDF or paste one, and tick which of its
+  dates to keep. Photos and PDFs are read on the phone (`vendor/reader`).
+- **Siri and Share.** An iPhone Shortcut each person sets up once (Settings). It sends
+  one sentence, or a whole email, to `/api/say`. Long things wait on Today to be checked.
+- **Probably running low**: shopping you usually buy about now, one tap to add.
 
 ## Demo mode and online mode
 
