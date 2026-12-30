@@ -3,7 +3,7 @@
 import { store, PERSON_COLOURS, uid, demoData } from './store.js';
 import { interpret, parseLetter, startOfDay, addDays, atMinutes } from './parser.js';
 import {
-  now, tick, fmtTime, fmtDay, fmtDate, fmtAgo, fmtIn, eventWhen, nameOf, isFor, eventsFor, whoLabel,
+  now, tick, fmtTime, timeOn, fmtDay, fmtDate, fmtAgo, fmtIn, eventWhen, nameOf, isFor, eventsFor, whoLabel,
   sendNow, answer, snooze, relayForRecipient, relayForSender, relayStatus, nudgesFor, rundownFor, ifYes,
 } from './brain.js';
 import { $, esc, I, avatar, openSheet, closeSheet, forceCloseSheet, toast, markUndo, takeUndo, rebaseUndo, applyTheme, touched, onlyTouched, onSheetClosed } from './ui.js';
@@ -247,11 +247,12 @@ function srcIcon(e) {
   return m[e.source] ? `<span class="src" title="Added from ${e.source === 'text' ? 'a text' : e.source === 'email' ? 'an email' : 'a voice note'}">${m[e.source]}</span>` : '';
 }
 
-function eventHTML(e, t = now()) {
+function eventHTML(e, t = now(), day = t) {
+  const [from, to] = timeOn(e, day);
   const past = e.end < t;
   return `<button class="event ${past ? 'past' : ''}" style="--c:${eventColour(e)}" data-action="open-event" data-id="${e.id}" data-at="${e.start}">
     <span class="bar"></span>
-    <span class="time">${e.allDay ? 'All day' : `${fmtTime(e.start)}<small>${fmtTime(e.end)}</small>`}</span>
+    <span class="time">${from}${to ? `<small>${to}</small>` : ''}</span>
     <span class="tx"><strong>${esc(e.title)}</strong><span>${esc(whoLabel(e))}${e.location ? ` · ${esc(e.location)}` : ''}${liftLabel(e) ? ` · ${liftLabel(e)}` : ''}${e.repeat ? `<span class="src" title="${REPEATS[e.repeat]}">${I.rotate}</span>` : ''}${srcIcon(e)}</span></span>
     <span class="avatars">${e.people.slice(0, 3).map((p) => avatar(p, 'sm')).join('')}</span>
   </button>`;
@@ -298,7 +299,7 @@ function renderCalendar() {
     if (!list.length && ui.calDay === null && d < startOfDay(t)) return '';
     return `<section class="day-block ${isToday ? 'is-today' : ''}">
       <h3>${fmtDay(d, t)}<span>${new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}</span></h3>
-      ${list.length ? list.map((e) => eventHTML(e, t)).join('') : '<div class="hint" style="margin:0 2px 6px">Nothing on</div>'}
+      ${list.length ? list.map((e) => eventHTML(e, t, d)).join('') : '<div class="hint" style="margin:0 2px 6px">Nothing on</div>'}
     </section>`;
   }).join('');
 
@@ -1306,13 +1307,17 @@ function onClick(ev) {
         backend.removeAccount(id).then(() => { forceCloseSheet(); render(); toast(`${nameOf(id)} can’t get in any more`, 'To take their name off the list too, tap Remove again.'); }).catch((e) => toast('That didn’t work', e.message));
         break;
       }
-      if (!confirm(`Remove ${nameOf(id)} from Family OS? Messages to and from them will go too.`)) break;
+      if (!confirm(`Remove ${nameOf(id)} from Family OS? Their messages, jobs and school kit will go too.`)) break;
       snapshot();
       store.state.people = store.state.people.filter((p) => p.id !== id);
       store.state.relays = store.state.relays.filter((r) => r.to !== id && r.from !== id);
       store.state.events = store.state.events
         .map((e) => ({ ...e, people: e.people.filter((p) => p !== id) }))
         .filter((e) => e.people.length);
+      // Their jobs, school kit, lifts and present ideas go. An MOT still needs doing, so whoever tapped Remove takes it on.
+      store.state.items = store.state.items
+        .filter((x) => !(['chore', 'kit'].includes(x.kind) && x.who === id) && !(x.kind === 'lift' && x.by === id) && !(x.kind === 'gift' && x.for === id))
+        .map((x) => (x.kind === 'renewal' && x.who === id ? { ...x, who: store.state.myPersonId } : x));
       if (store.state.meId === id) store.state.meId = store.state.myPersonId;
       store.save(); forceCloseSheet(); render(); toast('Removed', '', { undo: true });
       break;

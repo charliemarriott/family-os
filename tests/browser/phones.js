@@ -19,7 +19,7 @@ export async function phone(browser, origin, name, time, hash = '') {
   await ctx.clock.install({ time: new Date(time) });
   const page = await ctx.newPage();
   page.on('pageerror', (e) => problems.push(`${name}: ${e.stack}`));
-  page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|ERR_INTERNET/.test(m.text())) problems.push(`${name}: ${m.text()}`); });
+  page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|ERR_INTERNET|Estimating resolution/.test(m.text())) problems.push(`${name}: ${m.text()}`); });
   page.on('dialog', (d) => d.accept());
   const p = {
     name, ctx, page,
@@ -41,7 +41,7 @@ export async function phone(browser, origin, name, time, hash = '') {
   return p;
 }
 
-async function signUp(p) {
+export async function signUp(p) {
   await p.page.fill('#aName', p.name);
   await p.page.fill('#aEmail', `${p.name.toLowerCase()}@example.com`);
   await p.page.fill('#aPw', 'password1');

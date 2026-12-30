@@ -23,6 +23,15 @@ export function now() {
 }
 
 // ---------- Formatting ----------
+// How an event's time reads on one day. A party until 2am is on the next day's list
+// too, where "10pm" would look like it hasn't happened yet.
+export function timeOn(e, day) {
+  const next = addDays(startOfDay(day), 1);
+  const before = e.start < startOfDay(day);
+  if (e.allDay || (before && e.end >= next)) return ['All day', ''];
+  return before ? ['Until', fmtTime(e.end)] : [fmtTime(e.start), fmtTime(e.end)];
+}
+
 export function fmtTime(ms) {
   const d = new Date(ms);
   let h = d.getHours();
@@ -458,7 +467,7 @@ export function rundownFor(personId, ref = now()) {
 
   // Looking ahead. By the evening, tomorrow is the part that matters.
   const tomorrow = eventsFor(personId, day1, day2);
-  const early = tomorrow.filter((e) => !e.allDay);
+  const early = tomorrow.filter((e) => !e.allDay && e.start >= day1); // not tonight's, running past midnight
   const drives = liftsBy(personId, people, events, items, day1, day2);
   if (evening) {
     const bits = [...tomorrow.filter((e) => e.allDay).map((e) => e.title), ...early.map(titled)];

@@ -107,7 +107,7 @@ export function planFamily({ people, events, relays, items = [] }, members, now,
   for (const m of members) {
     const person = byId[m.personId];
     if (!person || wall(now, tz).h !== +(m.prefs?.rundownHour ?? 7)) continue;
-    const mine = occurrencesIn(events, d0, d1, tz).filter((e) => isFor(e, person.id));
+    const mine = occurrencesIn(events, d0, d1, tz).filter((e) => isFor(e, person.id) && (e.allDay || e.end > now));
     // Anything that needs them goes first, where a phone won't cut it off.
     const due = spot({ people, events, relays, items }, person.id, now, tz, { group: false }).filter((p) => worthSaying(p, now, tz));
     const parts = [...due.slice(0, 2).map((p) => p.say), due.length > 2 ? `${due.length - 2} more to sort.` : '', mine.length
@@ -128,7 +128,7 @@ export function planFamily({ people, events, relays, items = [] }, members, now,
   // At 8pm, what tomorrow needs. Nothing is sent when there's nothing on.
   if (wall(now, tz).h === EVENING_HOUR) {
     const d2 = dayStart(now, tz, 2);
-    const next = occurrencesIn(events, d1, d2, tz);
+    const next = occurrencesIn(events, d1, d2, tz).filter((e) => e.allDay || e.start >= d1); // not tonight's, running past midnight
     for (const m of members) {
       const person = byId[m.personId];
       if (!person) continue;
