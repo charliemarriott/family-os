@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spot, sortedId, shareLifts, usualDriver, worthSaying, fit, stillToBuy } from '../js/shared/ahead.js';
 import { fromWall, dayKey } from '../js/shared/recur.js';
+import { onTheDay } from '../js/shared/chase.js';
 import { planFamily } from '../server/plan.js';
 
 const TZ = 'Europe/London';
@@ -154,6 +155,44 @@ test('parties need presents, unless it’s theirs or a grown-up’s', () => {
   for (const t of ['Sam’s party', 'Sam’s birthday party', 'Sam’s 8th birthday party', 'Work party', 'Christmas party', 'Swimming']) assert.deepEqual(party(t), [], t);
   const [p] = see({ events: [ev('p', 'Lily’s party', ['sam'], at(9, 11))], items: [lift('p', 9, 'jo')] });
   assert.deepEqual(p.fixes[0].items, ['Present for Lily’s party']);
+});
+
+test('a grown-up’s own party isn’t a present to buy', () => {
+  assert.deepEqual(see({ events: [ev('p', 'Party', ['jo'], at(6, 22), 4)] }), []);
+  assert.deepEqual(see({ events: [ev('p', 'Lily’s party', ['max'], at(6, 22), 4)] }), []);
+});
+
+test('a parent who’s away for the day can’t drive', () => {
+  const swim = ev('swim', 'Swimming', ['sam'], at(7, 16));
+  const first = (title, extra = {}) => labels(see({ events: [swim, { ...day('a', title, ['al'], 7), ...extra }] })[0]);
+  for (const t of ['Al in Leeds', 'Work trip', 'Conference', 'Away with work', 'Flying to Spain']) assert.ok(/Only you are free/.test(see({ events: [swim, day('a', t, ['al'], 7)] })[0].why), t);
+  for (const t of ['Al’s birthday', 'Bin day', 'Book holiday', 'Costume in School', 'School trip money', 'Bank holiday']) assert.ok(/both free/.test(see({ events: [swim, day('a', t, ['al'], 7)] })[0].why), t);
+  assert.ok(first('Al in Leeds').includes('I’ll take them'));
+  const both = see({ events: [swim, day('a', 'Al in Leeds', ['al'], 7), ev('m', 'Meeting', ['jo'], at(7, 15), 3)] })[0];
+  assert.equal(both.why, '4pm tomorrow. Al is away and nobody else is free.');
+});
+
+test('last week’s yes to picking things up doesn’t count tonight', () => {
+  const items = [{ id: 'm', kind: 'meal', date: '2026-05-06', title: 'Fajitas', ingredients: ['Wraps'] }, { id: 's', kind: 'shop', text: 'Wraps', done: false }];
+  const text = 'if you can pick up wraps for tonight';
+  const yes = (created) => see({ items, relays: [{ id: 'r', from: 'jo', to: 'al', kind: 'ask', text, status: 'done', reply: 'Yes', created }] }).length;
+  assert.equal(yes(at(6, 8)), 0); assert.equal(yes(at(1, 8)), 1);
+});
+
+test('“tonight” in a message means the night it was written', () => {
+  const say = (kind, text, d) => onTheDay({ kind, text, created: at(4, 10) }, at(d, 9), TZ); // written on a Monday
+  assert.equal(say('remind', 'to take the bins out tonight', 4), 'to take the bins out tonight');
+  assert.equal(say('remind', 'to take the bins out tonight', 6), 'to take the bins out');
+  assert.equal(say('remind', 'to finish it by tomorrow please', 5), 'to finish it by today please');
+  assert.equal(say('remind', 'to finish it by tomorrow please', 7), 'to finish it please');
+  assert.equal(say('tell', 'that I’ll be late tonight', 5), 'that I’ll be late on Monday night');
+  assert.equal(say('ask', 'if you can collect me tomorrow night', 5), 'if you can collect me tonight');
+  assert.equal(say('ask', 'if you can collect me tomorrow morning', 7), 'if you can collect me on Tuesday morning');
+  assert.equal(say('tell', 'that it’s today', 14), 'that it’s on Monday the 4th');
+  assert.equal(say('ask', 'about today’s match', 6), 'about today’s match');
+  const r = { id: 'b', from: 'jo', to: 'sam', kind: 'remind', text: 'to take the bins out tonight', status: 'delivered', created: at(4, 10), deliveredAt: at(4, 16), lastNudgedAt: at(5, 12), chases: 3 };
+  const p = planFamily({ people, events: [], relays: [r], items: [] }, [{ userId: 'u', personId: 'sam', prefs: {} }], at(6, 10), TZ).pushes;
+  assert.equal(p[0].body, 'Take the bins out');
 });
 
 test('a passport that won’t last the trip', () => {

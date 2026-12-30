@@ -1,5 +1,7 @@
 // When to bring something up again. The app and the server follow the same rules.
 
+import { wall, dayStart } from './recur.js';
+
 const HOUR = 3600e3;
 
 // To-dos keep coming back until they're done. Questions are asked again twice
@@ -40,4 +42,27 @@ export function asQuestion(text, toName = '') {
   m = t.match(/^to\s+(?!do\b)([a-z]+\b.*)$/i);
   if (m) return say(`can you ${m[1]}`);
   return `${t[0]?.toUpperCase() || ''}${t.slice(1)}`;
+}
+
+// "Tonight" means the night it was written. Read on another day, a reminder just
+// drops the word, because it still needs doing, and anything else gets the real day.
+const NEAR = /(\s*\b(?:(?:by|for|before|until)\s+)?)\b(?:(today|tonight|tomorrow)(?!['’])(?:\s+(morning|afternoon|evening|night))?|this\s+(morning|afternoon|evening))\b/gi;
+export function onTheDay(r, now, tz) {
+  const text = r.text.trim();
+  if (!r.created) return text;
+  const gone = Math.round((dayStart(now, tz) - dayStart(r.created, tz)) / (24 * HOUR));
+  if (gone < 1) return text;
+  return text.replace(NEAR, (all, before, day, part, thisPart) => {
+    const word = day?.toLowerCase();
+    const ago = gone - (word === 'tomorrow' ? 1 : 0);
+    const bit = (part || thisPart || (word === 'tonight' ? 'night' : '')).toLowerCase();
+    if (!ago) return `${before}${bit === 'night' ? 'tonight' : bit ? `this ${bit}` : 'today'}`;
+    if (r.kind === 'remind') return '';
+    // The day's name reads right whichever way round the sentence is.
+    const at = dayStart(r.created, tz, word === 'tomorrow' ? 1 : 0);
+    const { wd, d } = wall(at, tz);
+    const name = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][wd];
+    const nth = `${d}${d % 10 === 1 && d !== 11 ? 'st' : d % 10 === 2 && d !== 12 ? 'nd' : d % 10 === 3 && d !== 13 ? 'rd' : 'th'}`;
+    return `${before}${before.match(/\S/) ? '' : 'on '}${name}${ago > 6 ? ` the ${nth}` : ''}${bit && ` ${bit}`}`;
+  }).replace(/\s{2,}/g, ' ').trim() || text;
 }

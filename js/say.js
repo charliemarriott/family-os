@@ -11,6 +11,7 @@ import { choreDone, tickChore } from './home.js';
 import { clashWith, isLinked } from './care.js';
 import { away, isAway, freeParents, liftsBy } from './shared/lifts.js';
 import { dayKey } from './shared/recur.js';
+import { dayWord } from './shared/ahead.js';
 
 const MIN = 60e3;
 const DAY = 864e5;
@@ -117,7 +118,7 @@ function cantTake(t) {
   const options = others.map((p) => (p.id === s.meId ? { label: 'I’ll do it', text: `I’ll take ${what} ${day}` } : { label: `Ask ${p.name}`, text: `ask ${p.name} to take ${what} ${day}` }));
   if (!options.length) return null;
   const known = others.length === 1 ? ` ${others[0].id === s.meId ? 'You’re' : `${others[0].name} is`} ${free.some((p) => p.id === others[0].id) ? 'free' : 'busy'} then.` : '';
-  return { ask: { question: `Who can take ${what}, ${eventWhen(e)}?${known}`, text: t, options: [...options, { label: 'Tell everyone', text: `tell everyone ${t}` }] } };
+  return { ask: { question: `Who can take ${what} at ${fmtTime(e.start)} ${dayWord(e.start, now())}?${known}`, text: t, options: [...options, { label: 'Tell everyone', text: `tell everyone ${t}` }] } };
 }
 
 // ---------- Finding what they mean ----------
@@ -251,7 +252,7 @@ export function freeAnswer(text) {
   const w = extractWhen(text.replace(/\bfree\b/i, ' '), t, { loose: true });
   const clock = w.minutes !== null && w.clock;
   const today = startOfDay(t);
-  const dayWord = (d) => (d === today ? 'today' : d === addDays(today, 1) ? 'tomorrow' : `on ${fmtDay(d)}`);
+  const on = (d) => (d === today ? 'today' : d === addDays(today, 1) ? 'tomorrow' : `on ${fmtDay(d)}`);
   const part = PARTS.find(([p]) => low.includes(p)) || (/\bto?night\b/.test(low) ? PARTS[2] : /\blunch(?:time)?\b/.test(low) ? ['lunchtime', 12, 14] : null);
   const spread = /\bweekend\b|\b(?:this|next)\s+week\b/.test(low);
 
@@ -261,7 +262,7 @@ export function freeAnswer(text) {
     const mins = !clock ? null : !part && w.minutes < 7 * 60 && !/\bam\b/.test(low) ? w.minutes + 720 : w.minutes;
     const from = Math.max(mins !== null ? atMinutes(day, mins) : atMinutes(day, (part?.[1] ?? 8) * 60), day === today && mins === null ? Math.min(t, atMinutes(day, (part?.[2] ?? 22) * 60) - MIN) : 0);
     const to = mins !== null ? atMinutes(day, w.endMinutes ?? mins + 60) : atMinutes(day, (part?.[2] ?? 22) * 60);
-    const when = `${part?.[0] === 'evening' && day === today ? 'tonight' : `${dayWord(day)}${part && mins === null ? ` ${part[0]}` : ''}`}${mins !== null ? ` at ${fmtTime(from)}` : ''}`.replace('today morning', 'this morning').replace('today afternoon', 'this afternoon').replace('today lunchtime', 'at lunchtime');
+    const when = `${part?.[0] === 'evening' && day === today ? 'tonight' : `${on(day)}${part && mins === null ? ` ${part[0]}` : ''}`}${mins !== null ? ` at ${fmtTime(from)}` : ''}`.replace('today morning', 'this morning').replace('today afternoon', 'this afternoon').replace('today lunchtime', 'at lunchtime');
     const each = group.map((p) => ({ p, on: busyWith(p.id, from, to) }));
     const free = each.filter((x) => !x.on.length).map((x) => x.p);
     const has = ({ p, on }) => { const me2 = p.id === s.meId; return `${me2 ? 'You' : p.name} ${on[0].allDay ? isAway(on[0], me2) : `${me2 ? 'have' : 'has'} ${join(on.slice(0, 3).map((e) => `${e.title} at ${fmtTime(e.start)}`))}`}.`; };

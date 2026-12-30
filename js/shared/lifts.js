@@ -30,23 +30,25 @@ export const liftsToSort = (people, events, items, from, to, tz) => occurrencesI
 export const liftsBy = (personId, people, events, items, from, to, tz) => occurrencesIn(events, from, to, tz)
   .filter((e) => e.start >= from && !e.people.includes('all') && !e.people.includes(personId) && liftFor(e, items, people, tz) === personId);
 
-// All day things that mean someone isn't around, like "Away" or "Working late".
-// Most all day things don't: bin day, birthdays, half term.
-const GONE = /\b(?:away|abroad|conference|business trip|work trip|off sick|poorly|hospital|working (?:in|from (?!home))|on holiday)\b/i;
-const NOT_GONE = /\b(?:away (?:game|match|fixture)|put\w* away|clear\w* away|throw\w* away)\b/i;
+// All day things that mean someone isn't around: "Away", "Work trip", "Dad in Leeds",
+// "Working late" (from 4pm). Bin day, birthdays and half term don't.
+const GONE = /\b(?:away|trip|travell?ing|abroad|holiday|conference|out of town|overnight|offsite|off sick|poorly|hospital|working from (?!home))\b/i;
+const IN_PLACE = /\b(?:in|to) (?!School|Year|Class|Assembly|Reception|Costume|PJ|Half|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|January|February|March|April|May|June|July|August|September|October|November|December)\p{Lu}\p{L}{2,}/u;
+const NOT_GONE = /\b(?:away (?:game|match|fixture|day kit)|(?:put|clear|throw)\w* away|bank holiday|school|half[- ]?term|book|pay for|deposit|holiday club)\b/i;
 export function away(e, at, tz) {
   if (!e.allDay || NOT_GONE.test(e.title)) return false;
   if (/\b(?:work\w* late|late shift|late at work|late night at work)\b/i.test(e.title)) return wall(at, tz).h >= 16;
-  return GONE.test(e.title);
+  return GONE.test(e.title) || IN_PLACE.test(e.title);
 }
+export const awayFor = (personId, from, to, events, tz) => occurrencesIn(events, from, to, tz).find((x) => x.people.includes(personId) && away(x, from, tz)) || null;
 
 // "is away", "has a conference", to go after a name.
-export const isAway = (e, you) => (/^(?:away|abroad|working|poorly|off|on|in)\b/i.test(e.title) ? `${you ? 'are' : 'is'} ${e.title.toLowerCase()}` : `${you ? 'have' : 'has'} ${e.title}`);
+export const isAway = (e, you) => (/^(?:away|abroad|working|poorly|off|on|in)\b/i.test(e.title) ? `${you ? 'are' : 'is'} ${e.title[0].toLowerCase()}${e.title.slice(1)}` : `${you ? 'have' : 'has'} ${e.title}`);
 
 // Parents with nothing else on, counting lifts they've already said yes to.
 export function freeParents(e, people, events, items, tz) {
-  const around = occurrencesIn(events, e.start, e.end, tz).filter((x) => (!x.allDay || (!x.people.includes('all') && away(x, e.start, tz))) && !(x.id === e.id && x.start === e.start));
-  return people.filter((p) => p.role === 'parent' && !around.some((x) => x.people.includes('all') || x.people.includes(p.id) || liftFor(x, items, people, tz) === p.id));
+  const around = occurrencesIn(events, e.start, e.end, tz).filter((x) => !x.allDay && !(x.id === e.id && x.start === e.start));
+  return people.filter((p) => p.role === 'parent' && !awayFor(p.id, e.start, e.end, events, tz) && !around.some((x) => x.people.includes('all') || x.people.includes(p.id) || liftFor(x, items, people, tz) === p.id));
 }
 
 // "Bring a packed lunch", if the notes say so.

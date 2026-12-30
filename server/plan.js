@@ -8,7 +8,7 @@ import { wall, fromWall, dayStart, dayKey, occurrencesIn } from '../js/shared/re
 import { clashes, clashText } from '../js/shared/clash.js';
 import { needsLift, liftFor, liftsToSort, liftsBy, bringNote } from '../js/shared/lifts.js';
 import { kitOn, isPacked, kitText, renewals, mentionToday, runsOut } from '../js/shared/routines.js';
-import { canChase, chaseGap, isYes, asQuestion } from '../js/shared/chase.js';
+import { canChase, chaseGap, isYes, asQuestion, onTheDay } from '../js/shared/chase.js';
 import { weatherSays } from '../js/shared/weather.js';
 import { spot, worthSaying, fit } from '../js/shared/ahead.js';
 
@@ -35,9 +35,9 @@ export function isGoodTime(person, events, now, tz) {
   return !occurrencesIn(events, now - 10 * MIN, now + 10 * MIN, tz).some((e) => !e.allDay && isFor(e, person.id));
 }
 
-function relayText(r, names) {
+function relayText(r, names, now, tz) {
   const from = names[r.from] || 'Someone';
-  const t = r.text.trim();
+  const t = onTheDay(r, now, tz);
   if (r.self) return ['Your to-do', capital(t.replace(/^to\s+/i, ''))];
   if (r.kind === 'ask') return [`${from} wants to ask you`, asQuestion(t, names[r.to])];
   if (r.kind === 'tell') return [`${from} says`, capital(t.replace(/^that\s+/i, ''))];
@@ -64,15 +64,15 @@ export function planFamily({ people, events, relays, items = [] }, members, now,
     if (r.status === 'queued' && (r.deliverAt ?? 0) <= now) {
       if (r.deliverAt == null && !isGoodTime(person, events, now, tz)) continue;
       updates.push({ id: r.id, was: { status: 'queued' }, patch: { status: 'delivered', delivered_at: now, last_nudged_at: now } });
-      push(r.to, 'pushMessages', `relay-${r.id}-0`, ...relayText(r, names), 'messages');
+      push(r.to, 'pushMessages', `relay-${r.id}-0`, ...relayText(r, names, now, tz), 'messages');
     } else if (r.status === 'delivered') {
       const quietFor = now - (r.lastNudgedAt ?? r.deliveredAt ?? 0);
       if (canChase(r, now) && quietFor >= chaseGap(r) && isGoodTime(person, events, now, tz)) {
         updates.push({ id: r.id, was: { status: 'delivered', chases: r.chases }, patch: { chases: r.chases + 1, last_nudged_at: now } });
-        push(r.to, 'pushMessages', `relay-${r.id}-${r.chases + 1}`, ...relayText(r, names), 'messages');
+        push(r.to, 'pushMessages', `relay-${r.id}-${r.chases + 1}`, ...relayText(r, names, now, tz), 'messages');
       } else if (quietFor < LATE) {
         // The app may have marked it delivered first, so make sure the alert still goes.
-        push(r.to, 'pushMessages', `relay-${r.id}-${r.chases}`, ...relayText(r, names), 'messages');
+        push(r.to, 'pushMessages', `relay-${r.id}-${r.chases}`, ...relayText(r, names, now, tz), 'messages');
       }
     } else if (r.status === 'done' && r.reply && !r.self && now - (r.repliedAt ?? 0) < LATE) {
       // A no to a lift means it's back to being nobody's.

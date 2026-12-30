@@ -9,7 +9,7 @@ import { store, uid } from './store.js';
 import { startOfDay, addDays, atMinutes } from './parser.js';
 import { occurrencesIn, dayKey } from './shared/recur.js';
 import { needsLift, liftFor, liftsBy, liftId, bringNote } from './shared/lifts.js';
-import { canChase, chaseGap, isYes, tooLate, asQuestion } from './shared/chase.js';
+import { canChase, chaseGap, isYes, tooLate, asQuestion, onTheDay } from './shared/chase.js';
 import { spot, openAsk } from './shared/ahead.js';
 
 const MIN = 60e3;
@@ -326,7 +326,7 @@ function fromTheirSide(text, fromName) {
 
 export function relayForRecipient(r) {
   const from = nameOf(r.from);
-  let text = r.text.trim();
+  let text = onTheDay(r, now());
   if (r.self) {
     return { lead: 'Your to-do', body: capitalise(text.replace(/^to\s+/i, '')) };
   }
