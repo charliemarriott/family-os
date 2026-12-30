@@ -9,7 +9,7 @@ import { store, uid } from './store.js';
 import { startOfDay, addDays, atMinutes } from './parser.js';
 import { occurrencesIn, dayKey } from './shared/recur.js';
 import { needsLift, liftFor, liftsToSort, liftsBy, freeParents, liftId, bringNote } from './shared/lifts.js';
-import { canChase, chaseGap, isYes } from './shared/chase.js';
+import { canChase, chaseGap, isYes, tooLate, asQuestion } from './shared/chase.js';
 
 const MIN = 60e3;
 const HOUR = 60 * MIN;
@@ -199,6 +199,7 @@ export function answer(id, reply) {
 function carryOut(r) {
   const a = r.action;
   const s = store.state;
+  if (tooLate(r, now())) return '';
   if (a.type === 'lift') {
     const e = eventsFor('all', a.start, a.start + 1).find((x) => x.id === a.event && x.start === a.start);
     if (!e) return 'That’s not in the calendar any more.';
@@ -220,6 +221,7 @@ function carryOut(r) {
 // What a yes will do, shown before they answer.
 export function ifYes(r) {
   if (!r.action || r.status === 'done') return '';
+  if (tooLate(r, now())) return `That was ${fmtDay(r.action.start).replace(/^(To|Y)/, (x) => x.toLowerCase())}, so it’s too late to change the calendar.`;
   if (r.action.type === 'lift') return 'Say yes and you’ll be down as taking them.';
   return `Say yes and it goes in the calendar: ${r.action.title}, ${eventWhen(r.action)}.`;
 }
@@ -302,7 +304,7 @@ export function relayForRecipient(r) {
   }
   if (r.kind === 'ask') {
     // Their own words, so "my black tie" reads naturally as Charlie's.
-    return { lead: `${from} wants to ask you`, body: `“${capitalise(text)}”`, quoted: true };
+    return { lead: `${from} wants to ask you`, body: `“${asQuestion(text, nameOf(r.to))}”`, quoted: true };
   }
   if (r.kind === 'tell') {
     return { lead: `${from} says`, body: `“${capitalise(text.replace(/^that\s+/i, ''))}”`, quoted: true };
@@ -331,7 +333,7 @@ export function relayStatus(r, ref = now()) {
     const chased = r.chases ? ` ${r.kind === 'ask' ? 'Asked again' : 'Reminded again'} ${r.chases === 1 ? 'once' : r.chases + ' times'} since.` : '';
     return { tone: 'delivered', text: `${to} got it ${fmtAgo(r.deliveredAt, ref)}.${chased}` };
   }
-  if (r.reply) return { tone: 'done', text: `${to} replied: “${r.reply}”${r.action && isYes(r.reply) ? ' and it’s sorted.' : ''}` };
+  if (r.reply) return { tone: 'done', text: `${to} replied: “${r.reply}”${r.action && isYes(r.reply) && !tooLate(r, r.repliedAt || 0) ? ' and it’s sorted.' : ''}` };
   return { tone: 'done', text: r.kind === 'remind' ? `${to} has done it.` : `${to} has seen it.` };
 }
 
@@ -374,7 +376,7 @@ export function nudgesFor(personId, ref = now()) {
     }
   }
   for (const e of liftsBy(personId, store.state.people, store.state.events, store.state.items, ref, ref + 3 * DAY)) {
-    out.push({ id: `take-${e.id}-${e.start}`, icon: 'car', title: `Take ${whoLabel(e)} to ${e.title}`, detail: `${eventWhen(e, ref)}${e.location ? ` · ${e.location}` : ''}`, at: e.start, tone: e.start - ref < 3 * HOUR ? 'now' : 'later', link: 'calendar' });
+    out.push({ id: `take-${e.id}-${e.start}`, icon: 'car', title: `Take ${whoLabel(e)} to ${e.title}`, detail: `${eventWhen(e, ref)}${e.location ? ` · ${e.location}` : ''}`, at: e.start, tone: e.start - ref < 3 * HOUR ? 'now' : 'later', link: `calendar&${dayKey(e.start)}` });
   }
 
   // Things people asked this person to do that aren't done yet.
@@ -385,12 +387,12 @@ export function nudgesFor(personId, ref = now()) {
 
   // Answers to things this person asked.
   for (const r of store.state.relays.filter((x) => x.from === personId && x.status === 'done' && x.reply && ref - (x.repliedAt || 0) < 2 * DAY)) {
-    out.push({ id: `rep-${r.id}`, icon: 'reply', title: `${nameOf(r.to)} replied`, detail: `“${r.reply}” · You asked ${r.text}`, at: r.repliedAt, tone: 'info', link: 'messages' });
+    out.push({ id: `rep-${r.id}`, icon: 'reply', title: `${nameOf(r.to)} replied`, detail: `“${r.reply}” · You asked “${asQuestion(r.text, nameOf(r.to))}”`, at: r.repliedAt, tone: 'info', link: 'messages' });
   }
 
   // Questions that have gone quiet.
   for (const r of store.state.relays.filter((x) => x.from === personId && !x.self && x.kind === 'ask' && x.status === 'delivered' && ref - x.deliveredAt > 20 * HOUR && ref - x.deliveredAt < 5 * DAY)) {
-    out.push({ id: `quiet-${r.id}`, icon: 'clock', title: `No answer from ${nameOf(r.to)} yet`, detail: `You asked ${r.text}`, at: r.deliveredAt, tone: 'info', link: 'messages' });
+    out.push({ id: `quiet-${r.id}`, icon: 'clock', title: `No answer from ${nameOf(r.to)} yet`, detail: `You asked “${asQuestion(r.text, nameOf(r.to))}”`, at: r.deliveredAt, tone: 'info', link: 'messages' });
   }
 
   const order = { now: 0, todo: 1, soon: 2, info: 3, later: 4 };

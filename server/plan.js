@@ -8,7 +8,7 @@ import { wall, fromWall, dayStart, dayKey, occurrencesIn } from '../js/shared/re
 import { clashes, clashText } from '../js/shared/clash.js';
 import { needsLift, liftFor, liftsToSort, liftsBy, bringNote } from '../js/shared/lifts.js';
 import { kitOn, isPacked, kitText, renewals, mentionToday, runsOut } from '../js/shared/routines.js';
-import { canChase, chaseGap } from '../js/shared/chase.js';
+import { canChase, chaseGap, asQuestion } from '../js/shared/chase.js';
 
 const MIN = 60e3;
 const HOUR = 60 * MIN;
@@ -37,7 +37,7 @@ function relayText(r, names) {
   const from = names[r.from] || 'Someone';
   const t = r.text.trim();
   if (r.self) return ['Your to-do', capital(t.replace(/^to\s+/i, ''))];
-  if (r.kind === 'ask') return [`${from} wants to ask you`, capital(t)];
+  if (r.kind === 'ask') return [`${from} wants to ask you`, asQuestion(t, names[r.to])];
   if (r.kind === 'tell') return [`${from} says`, capital(t.replace(/^that\s+/i, ''))];
   return [`${from} asked me to remind you`, capital(t.replace(/^to\s+/i, ''))];
 }

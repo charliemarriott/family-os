@@ -90,4 +90,7 @@ test('times are right on the Sunday the clocks change', () => {
     const r = interpret('football tomorrow 4pm', { people: p, meId: 'mum', now: new Date(y, mo, d, 10).getTime() });
     assert.equal(new Date(r.start).getHours(), 16);
   }
+  // There's no 1.30am the night the clocks go forward, but it still has to end after it starts.
+  const at = (text) => interpret(text, { people: p, meId: 'mum', now: new Date(2027, 2, 26, 10).getTime() });
+  for (const x of ['taxi sunday 1:30am', 'taxi sunday 1am', 'taxi sunday 1am to 2am']) assert.equal(at(x).end - at(x).start, 3600e3, x);
 });

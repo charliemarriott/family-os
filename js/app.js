@@ -815,8 +815,9 @@ function saveEvent(form) {
     // Something lasting days, like a trip, keeps its length in days.
     const nights = e.allDay ? 0 : Math.round((startOfDay(shown.end) - startOfDay(shown.start)) / DAY);
     if (nights > 1 || (nights === 1 && shown.end - shown.start > DAY)) end = addDays(end, nights);
-    // Ends before it starts: it runs past midnight.
-    if (end <= start) end = addDays(end, 1);
+    // Ends before it starts: it runs past midnight. (Or it's the hour the clocks skip.)
+    if (end <= start && (f.to.value || '10:00') > (f.from.value || '09:00')) end = start + 3600e3;
+    else if (end <= start) end = addDays(end, 1);
   }
   const repeat = (changed('repeat') ? f.repeat.value : e.repeat) || null;
   snapshot();
@@ -1595,6 +1596,11 @@ function route() {
   const [h, sub] = location.hash.replace('#', '').split('&');
   ui.tab = TABS.some((t) => t.id === h) || PAGES.includes(h) ? h : 'today';
   if (ui.tab === 'home' && sub) ui.homeTab = sub;
+  if (ui.tab === 'calendar') {
+    // A link to one day, like a clash next week. Coming back later shows the week again.
+    if (/^\d{4}-\d\d-\d\d$/.test(sub || '')) { ui.calDay = fromInputs(sub); ui.calWeekStart = mondayOf(ui.calDay); ui.calFilter = 'all'; ui.calLinked = true; }
+    else if (ui.calLinked) { ui.calDay = null; ui.calWeekStart = null; ui.calLinked = false; }
+  }
   render();
   if (ui.tab !== 'ask') window.scrollTo(0, 0);
 }

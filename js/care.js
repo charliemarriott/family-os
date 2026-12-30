@@ -5,7 +5,7 @@ import { store } from './store.js';
 import { now, nameOf, fmtDate, fmtAgo, fmtTime, eventsFor } from './brain.js';
 import { $, esc, I, openSheet, forceCloseSheet, toast } from './ui.js';
 import { clashes, clashText } from './shared/clash.js';
-import { occurrencesIn } from './shared/recur.js';
+import { occurrencesIn, dayKey } from './shared/recur.js';
 
 const DAY = 864e5;
 let rerender = () => {};
@@ -153,7 +153,7 @@ export function clashNudges(personId, ref = now()) {
   const me = store.person(personId);
   return clashes(store.state.people, store.state.events, ref, ref + 7 * DAY, undefined, store.state.items)
     .filter((c) => me?.role === 'parent' || c.who.includes(personId)).slice(0, 3)
-    .map((c) => ({ id: `clash-${c.key}`, icon: 'bell', title: clashText(c, nameOf), detail: `${fmtDate(c.start)}, ${fmtTime(c.start)}. Tap to sort it out.`, at: c.start, tone: 'todo', link: 'calendar' }));
+    .map((c) => ({ id: `clash-${c.key}`, icon: 'bell', title: clashText(c, nameOf), detail: `${fmtDate(c.start)}, ${fmtTime(c.start)}. Tap to sort it out.`, at: c.start, tone: 'todo', link: `calendar&${dayKey(c.start)}` }));
 }
 
 // Said straight away when something new is added.

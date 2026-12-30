@@ -48,6 +48,7 @@ const SAID = {
     ['parents evening thursday 6pm', 'event: Parents evening | mum | Thu 7/5 18:00-19:00'],
     ['Parents evening Thursday', 'event: Parents evening | mum | Thu 7/5'],
     ['mums birthday 12 march', 'event: Mum’s birthday | mum | Fri 12/3 | every year'],
+    ['harry birthday 3 june', 'event: Harry’s birthday | harry | Wed 3/6 | every year'],
     ['Dad\'s 50th 14 june', 'event: 50th | dad | Sun 14/6'],
     ['dinner at 7 tomorrow', 'event: Dinner | mum | Thu 7/5 19:00-20:00'],
     ['tonight at 8 cinema with Dad', 'event: Cinema with Dad | mum+dad | Wed 6/5 20:00-21:00'],
@@ -157,6 +158,13 @@ const SAID = {
     ['harry has dentist at 3 and football at 5 on friday', 'event: Dentist | harry | Fri 8/5 15:00-16:00', 'event: Football | harry | Fri 8/5 17:00-18:00'],
     ['football tuesday and thursday 4pm', 'event: Football | charlie | Tue 12/5 16:00-17:00', 'event: Football | charlie | Thu 7/5 16:00-17:00'],
     ['swimming every monday and wednesday 5pm until 17 july', 'event: Swimming | charlie | Mon 11/5 17:00-18:00 | every week and Wed 13/5 until Fri 17/7'],
+    ['harry training wednesdays 6pm until easter', 'event: Training | harry | Wed 6/5 18:00-19:00 | every week until Sun 28/3'],
+    ['harry training wednesdays 6pm until christmas', 'event: Training | harry | Wed 6/5 18:00-19:00 | every week until Fri 25/12'],
+    ['harry training wednesdays 6pm until the end of the year', 'event: Training | harry | Wed 6/5 18:00-19:00 | every week until Thu 31/12'],
+    ['harry training wednesdays 6pm until new year', 'event: Training | harry | Wed 6/5 18:00-19:00 | every week until Thu 31/12'],
+    ['harry training wednesdays 6pm until further notice', 'event: Training | harry | Wed 6/5 18:00-19:00 | every week'],
+    ['harry training wednesdays 6pm until half term', 'asks: I don’t know when half term is. When does it stop? [Keep it going for now]'],
+    ['harry training wednesdays 6pm until the end of term', 'asks: I don’t know when the end of term is. When does it stop? [Keep it going for now]'],
     ['swimming mondays and wednesdays at 5 until july', 'event: Swimming | charlie | Mon 11/5 17:00-18:00 | every week and Wed 13/5 until Fri 31/7'],
     ['dentist thursday 3pm, remind dad to get petrol, we need milk and bread', 'event: Dentist | charlie | Thu 7/5 15:00-16:00', 'remind dad: to get petrol', 'shop: milk, bread'],
     ['Harry dentist Thursday 3pm. He needs his retainer.', 'event: Dentist | harry | Thu 7/5 15:00-16:00 | He needs his retainer.'],
@@ -398,6 +406,15 @@ const SAID = {
 };
 
 const LETTERS = [
+  ['where it is and what it’s called', `The school disco is in the hall on Friday 15 May from 6pm to 7.30pm.
+Parents evening is in the main hall on Tuesday 19 May at 4pm.
+School photos are on Thursday 21 May.
+Year 5 will visit the Science Museum on Friday 12 June, leaving at 8.45am.`, [
+    'School disco | Fri 15/5 18:00-19:30 | at the hall',
+    'Parents evening | Tue 19/5 16:00-17:00 | at the main hall',
+    'School photos | Thu 21/5',
+    'Year 5 visit the Science Museum | Fri 12/6 8:45-9:45',
+  ]],
   ['a deadline keeps to its day, whatever the next line says', 'Please return the trip slip by Friday 15 May. The trip leaves at 9am.', ['Deadline: Return the trip slip | Fri 15/5']],
   ['a list of dates', `Dates for your diary
 Mon 11 May  Bank holiday, school closed
@@ -504,6 +521,7 @@ test('typing the answer instead of tapping one', () => {
   const settle = (said, typed) => show(understand(withAnswer(understand(said, ctx())[0].r, typed), ctx())[0].r);
   assert.equal(settle('dentist', 'thursday 3pm'), 'event: Dentist | charlie | Thu 7/5 15:00-16:00');
   assert.equal(settle('harry thursday 3pm', 'dentist'), 'event: Dentist | harry | Thu 7/5 15:00-16:00');
+  assert.equal(settle('harry training wednesdays 6pm until half term', '22 may'), 'event: Training | harry | Wed 6/5 18:00-19:00 | every week until Fri 22/5');
   assert.equal(settle('countdown to our holiday', '14 august'), 'countdown: Holiday | Fri 14/8');
 });
 
@@ -513,7 +531,7 @@ test('nothing odd makes it fall over', () => {
   }
 });
 
-const letter = (raw) => parseLetter(raw, ctx('mum')).map((e) => `${e.title} | ${when(e)}${e.notes ? ` | ${e.notes}` : ''}${e.check ? ` | check: ${e.check}` : ''}`);
+const letter = (raw) => parseLetter(raw, ctx('mum')).map((e) => `${e.title} | ${when(e)}${e.location ? ` | at the ${e.location.toLowerCase()}` : ''}${e.notes ? ` | ${e.notes}` : ''}${e.check ? ` | check: ${e.check}` : ''}`);
 for (const [name, raw, want] of LETTERS) test(`letter: ${name}`, () => assert.deepEqual(letter(raw), want));
 
 test('shopping goes in the right aisle', () => {

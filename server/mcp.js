@@ -15,7 +15,7 @@ import { wall, fromWall, dayStart, dayKey, occurrencesIn, REPEATS } from '../js/
 import { clashes, clashText } from '../js/shared/clash.js';
 import { needsLift, liftFor, liftId } from '../js/shared/lifts.js';
 import { kitOn, renewals, runsOut } from '../js/shared/routines.js';
-import { isYes } from '../js/shared/chase.js';
+import { isYes, tooLate } from '../js/shared/chase.js';
 import { aisleFor } from '../js/shared/aisles.js';
 
 const TZ = 'Europe/London';
@@ -202,6 +202,7 @@ function liftChange(f, e, by) {
 // What a yes does, the same as tapping it in the app (carryOut in js/brain.js).
 function carryOut(f, r) {
   const x = r.action;
+  if (tooLate(r, Date.now())) return {};
   if (x.type === 'lift') {
     const e = occurrencesIn(f.events, x.start, x.start + 1, TZ).find((y) => y.id === x.event && y.start === x.start);
     if (!e) return { result: { note: 'That event has gone from the calendar.' } };
