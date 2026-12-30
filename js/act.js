@@ -2,7 +2,7 @@
 // assistant when no AI is connected.
 
 import { store, uid } from './store.js';
-import { extractWhen, startOfDay, addDays, atMinutes, personByWord } from './parser.js';
+import { extractWhen, startOfDay, addDays, atMinutes, endAt, personByWord } from './parser.js';
 import { now, fmtIn, fmtTime, nameOf, whoLabel, eventWhen, eventsFor, createRelay } from './brain.js';
 import { applyHome, tickOffShopping } from './home.js';
 import { tryLift, liftAction } from './lifts.js';
@@ -87,7 +87,7 @@ function changeChoices(r) {
       const allDay = e.allDay && w.minutes === null;
       const start = allDay ? day : atMinutes(day, w.minutes ?? was.getHours() * 60 + was.getMinutes());
       const long = e.allDay ? (allDay ? Math.round((e.end - e.start) / DAY) : 0) : e.end - e.start;
-      const end = allDay ? addDays(day, long) : w.endMinutes !== null ? atMinutes(day, w.endMinutes) : start + (long || 3600e3);
+      const end = allDay ? addDays(day, long) : w.endMinutes !== null ? endAt(day, w.minutes, w.endMinutes) : start + (long || 3600e3);
       return open(e) ? { label: `${name(e)}${e.repeat ? ' (repeats)' : ''}`, event: e.id, at: e.start, op: 'open' }
         : { label: `${e.title} to ${eventWhen({ start, allDay }, t)}`, event: e.id, at: e.start, op: 'move', start, end, allDay, once: !!e.repeat };
     }),

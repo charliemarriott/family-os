@@ -8,7 +8,7 @@ import { diff, merge, byId } from '../js/backend/sync.js';
 import { planFamily, nextWake, isGoodTime } from '../server/plan.js';
 import { clashes, clashText } from '../js/shared/clash.js';
 import { liftsToSort, bringNote } from '../js/shared/lifts.js';
-import { canChase } from '../js/shared/chase.js';
+import { canChase, asQuestion, tooLate } from '../js/shared/chase.js';
 import { kitOn, schoolOut, nextDate } from '../js/shared/routines.js';
 import { readCalendar, isPublic, cleanUrl } from '../server/feeds.js';
 import { encrypt, allowedEndpoint, makeVapidKeys, vapidHeader } from '../server/webpush.js';
@@ -256,4 +256,23 @@ test('a calendar file can’t be broken by what someone typed, or tie up the ser
   const busy = Array.from({ length: 400 }, (_, i) => `BEGIN:VEVENT\r\nUID:${i}\r\nDTSTART:20300101T000000Z\r\nRRULE:FREQ=SECONDLY\r\nEND:VEVENT\r\n`).join('');
   assert.throws(() => readCalendar(`BEGIN:VCALENDAR\r\n${busy}END:VCALENDAR`, Date.UTC(2030, 0, 1), Date.UTC(2030, 6, 1)), /too many/);
   assert.ok(Date.now() - t < 12000);
+});
+
+test('what someone was asked reads as a question to them', () => {
+  for (const [text, to, out] of [
+    ['if I can have the car on Saturday', 'Mum', 'Can I have the car on Saturday?'],
+    ['if he can take me to football', 'Dad', 'Can you take me to football?'],
+    ['if you could get milk?', 'Harry', 'Could you get milk?'],
+    ['to pick Harry up', 'Mum', 'Can you pick Harry up?'],
+    ['if he can come too', 'Mum', 'If he can come too'], // someone else
+    ['if she can come too', 'Harry', 'If she can come too'],
+    ['what we need from the shops', 'Mum', 'What we need from the shops'],
+    ['about my black tie', 'Mum', 'About my black tie'],
+  ]) assert.equal(asQuestion(text, to), out);
+});
+
+test('a yes after the event has been and gone is too late', () => {
+  assert.equal(tooLate({ action: { type: 'lift', start: 5 } }, 6), true);
+  assert.equal(tooLate({ action: { type: 'event', start: 5, end: 9 } }, 6), false);
+  assert.equal(tooLate({ action: null }, 6), false);
 });

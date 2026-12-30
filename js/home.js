@@ -11,7 +11,7 @@
 import { store, uid } from './store.js';
 import { startOfDay, addDays } from './parser.js';
 import { splitList } from './understand.js';
-import { now, fmtTime, nameOf, eventsFor, whoLabel } from './brain.js';
+import { now, fmtTime, timeOn, nameOf, eventsFor, whoLabel } from './brain.js';
 import { buildIcs, readRule } from './shared/ics.js';
 import { bought, notBought, runningLow } from './shared/usuals.js';
 import { HOURLY, readHours, roughly, weatherSays } from './shared/weather.js';
@@ -495,14 +495,14 @@ export function renderKitchen() {
   const t = now();
   const d0 = startOfDay(t);
   const todays = eventsFor('all', d0, addDays(d0, 1));
-  const tomorrow = eventsFor('all', addDays(d0, 1), addDays(d0, 2));
+  const tomorrow = eventsFor('all', addDays(d0, 1), addDays(d0, 2)).filter((e) => e.allDay || e.start >= addDays(d0, 1));
   const meal = mealOn(t);
   const shop = items('shop').filter((x) => !x.done);
   const chores = items('chore').filter((c) => !choreDone(c, t) && c.every === 'day');
   const cds = countdowns(t).slice(0, 3);
   const waiting = s.relays.filter((r) => r.status === 'delivered' && !r.self);
   const ev = (e) => `<div class="k-ev ${e.end < t ? 'past' : ''}" style="--c:${e.people.includes('all') ? 'var(--accent)' : store.person(e.people[0])?.colour}">
-      <span class="k-t">${e.allDay ? 'All day' : fmtTime(e.start)}</span><span class="k-x"><b>${esc(e.title)}</b><small>${esc(whoLabel(e))}</small></span></div>`;
+      <span class="k-t">${e.start < d0 ? timeOn(e, d0).join(' ') : e.allDay ? 'All day' : fmtTime(e.start)}</span><span class="k-x"><b>${esc(e.title)}</b><small>${esc(whoLabel(e))}</small></span></div>`;
   return `
   <div class="kitchen">
     <header class="k-head">
