@@ -54,7 +54,7 @@ personal agents and photo storage.
   - **Chores and stars**: daily and weekly jobs, a star chart that resets each
     Monday, and "swap jobs round" to rotate them between the kids.
   - **Countdowns**: Christmas, holidays and everyone's birthday.
-- **Weather** on the Today screen and in the rundown ("rain later, take a coat"),
+- **Weather** on the Today screen and in the rundown ("rain at football, take a coat"),
   from Open-Meteo (free, no account). Set the town in Settings.
 - **Kitchen display** (`#kitchen`): a big full-screen view for a tablet on the fridge.
 - **Calendar files**: import a school or club calendar (.ics), export the family
@@ -112,6 +112,10 @@ personal agents and photo storage.
   `js/shared/ahead.js`; the rundown and notifications use the same ones.
 - **Share out the lifts**: a fair split of the week, and one message for all of the
   other parent's.
+- **Weather that matters.** The rundown and the 8pm note mention rain, ice, snow,
+  wind or strong sun only when it changes what someone should do. The forecast is
+  from Open-Meteo (free, no account), which is only sent a position rounded to
+  about 10km.
 - **The night before**, at 8pm: what's on, who's driving, what to bring and any
   lift nobody has taken. Nothing is sent when tomorrow is empty.
 - **School letters.** Take a photo, pick a PDF or paste one, and tick which of its

@@ -14,6 +14,7 @@ import { splitList } from './understand.js';
 import { now, fmtTime, nameOf, eventsFor, whoLabel } from './brain.js';
 import { buildIcs, readRule } from './shared/ics.js';
 import { bought, notBought, runningLow } from './shared/usuals.js';
+import { HOURLY, readHours, roughly, weatherSays } from './shared/weather.js';
 import { AISLES, aisleFor } from './shared/aisles.js';
 import { renderKit, renderRenewals, routineContext } from './routines.js';
 import { gifts, renderGifts } from './gifts.js';
@@ -194,7 +195,7 @@ export function weather() {
   const place = weatherPlace();
   if (!place) return null;
   if (!wx) { try { wx = JSON.parse(localStorage.getItem(WX_KEY)); } catch { wx = null; } }
-  const fresh = wx && wx.place?.name === place.name && Date.now() - wx.at < 30 * 60e3;
+  const fresh = wx?.hourly && wx.place?.name === place.name && Date.now() - wx.at < 30 * 60e3;
   if (!fresh) loadWeather(place);
   return wx && wx.place?.name === place.name ? wx : null;
 }
@@ -203,14 +204,14 @@ async function loadWeather(place) {
   if (wxLoading) return;
   wxLoading = true;
   try {
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${place.lat}&longitude=${place.lon}`
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${roughly(place.lat)}&longitude=${roughly(place.lon)}&hourly=${HOURLY}`
       + '&current=temperature_2m,weather_code,wind_speed_10m,apparent_temperature'
       + '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max'
       + '&timezone=auto&forecast_days=4';
     const res = await fetch(url);
     if (!res.ok) throw new Error(`Weather service said ${res.status}`);
     const j = await res.json();
-    wx = { place, at: Date.now(), current: j.current, daily: j.daily };
+    wx = { place, at: Date.now(), current: j.current, daily: j.daily, hourly: j.hourly };
     try { localStorage.setItem(WX_KEY, JSON.stringify(wx)); } catch { /* full */ }
     rerender();
   } catch (e) {
@@ -225,24 +226,28 @@ export async function findPlace(name) {
   const j = await res.json();
   const r = j.results?.[0];
   if (!r) throw new Error(`Couldn’t find “${name}”. Try a nearby town.`);
-  return { name: r.name, lat: r.latitude, lon: r.longitude, region: r.admin1 || r.country || '' };
+  return { name: r.name, lat: roughly(r.latitude), lon: roughly(r.longitude), region: r.admin1 || r.country || '' };
 }
 
 const wxInfo = (code) => WX_CODES[code] || ['', 'cloud'];
 
-// One plain sentence for the rundown, e.g. "8° and rain later (70%), take a coat."
-export function weatherLine() {
+// The day's weather in one sentence, for the assistant.
+function weatherLine() {
   const w = weather();
   if (!w?.daily) return '';
   const [desc] = wxInfo(w.daily.weather_code[0]);
-  const hi = Math.round(w.daily.temperature_2m_max[0]);
-  const lo = Math.round(w.daily.temperature_2m_min[0]);
   const rain = w.daily.precipitation_probability_max?.[0] ?? 0;
-  let tip = '';
-  if (rain >= 60) tip = ' Take a coat or an umbrella.';
-  else if (lo <= 1) tip = ' It’ll be icy first thing, so leave time to de-ice the car.';
-  else if (hi >= 24) tip = ' Suncream for the kids.';
-  return `Weather in ${w.place.name}: ${desc.toLowerCase()}, ${lo}° to ${hi}°${rain >= 30 ? `, ${rain}% chance of rain` : ''}.${tip}`;
+  return `Weather in ${w.place.name} today: ${desc.toLowerCase()}, ${Math.round(w.daily.temperature_2m_min[0])}° to ${Math.round(w.daily.temperature_2m_max[0])}°${rain >= 30 ? `, ${rain}% chance of rain` : ''}.`;
+}
+
+// For the rundown: only what the weather means they should do. Tomorrow's by the evening.
+export function weatherAdvice(personId, ref = now()) {
+  const w = weather();
+  if (!w?.hourly) return [];
+  const hours = readHours(w.hourly, (t) => new Date(t).getTime());
+  const evening = new Date(ref).getHours() >= 18;
+  const day = evening ? addDays(startOfDay(ref), 1) : ref;
+  return weatherSays(hours, store.state, personId, day, day).map((x) => (evening ? `Tomorrow: ${x[0].toLowerCase()}${x.slice(1)}` : x));
 }
 
 function weatherCard({ big = false } = {}) {
@@ -308,8 +313,6 @@ export function homeNudges(personId, ref = now()) {
 
 export function homeRundownLines(personId, ref = now()) {
   const lines = [];
-  const wl = weatherLine();
-  if (wl) lines.push(wl);
   const meal = mealOn(ref);
   if (meal) lines.push(`Dinner tonight: ${meal.title}.`);
   const mine = items('chore').filter((x) => x.who === personId && !choreDone(x, ref));
