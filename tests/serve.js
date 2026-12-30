@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { handle } from '../server/api.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.gz': 'application/gzip', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
 const { headers } = JSON.parse(await readFile(join(ROOT, 'vercel.json'), 'utf8'));
 // The same security headers as the live site, except the one that forces https.
 const secure = Object.fromEntries(headers[0].headers.filter((h) => h.key !== 'Strict-Transport-Security').map((h) => [h.key, h.value]));

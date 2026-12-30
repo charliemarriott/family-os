@@ -137,6 +137,7 @@ export function demoItems(now) {
     chore('Hoover the stairs', 'harry', 'week', 2, []),
     chore('Water the plants', 'dad', 'week', 1, [2]),
     chore('Tidy your room', 'charlie', 'week', 2, []),
+    { id: 'usuals', kind: 'usuals', things: Object.fromEntries([['Bread', 4, 9], ['Cheddar', 9, 5], ['Apples', 7, 6], ['Washing tablets', 24, 3]].map(([text, gap, n]) => [text.toLowerCase().replace(/s$/, ''), { text, n, gap, last: now - gap * DAY_MS, was: null }])) },
     { id: uid(), kind: 'kit', title: 'Swimming kit', who: 'monty', days: [day(1).getDay()], holidays: true },
     { id: uid(), kind: 'kit', title: 'PE kit', who: 'harry', days: [1, 4], holidays: false },
     { id: uid(), kind: 'kit', title: 'Library book', who: 'monty', days: [3], holidays: false },

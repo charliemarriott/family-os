@@ -44,7 +44,7 @@ const TABLES = {
     action: maybe(plan),
   },
   memories: { about: id, text: text(2000), private: bool, owner_person: maybe(id), source: text(20), created_at: time },
-  items: { kind: oneOf('shop', 'meal', 'chore', 'countdown', 'lift', 'kit', 'renewal', 'gift', 'sorted'), data: json(20000) },
+  items: { kind: oneOf('shop', 'meal', 'chore', 'countdown', 'lift', 'kit', 'renewal', 'gift', 'found', 'usuals', 'sorted'), data: json(20000) },
 };
 const NAMES = Object.keys(TABLES);
 const JSONB = new Set(['good_times', 'data', 'action']);
@@ -173,6 +173,7 @@ export async function leaveFamily(me, { deleteAccount = false } = {}) {
     }
     await c.query('delete from push_subscriptions where user_id = $1', [me.userId]);
     await c.query('delete from assistant_keys where user_id = $1', [me.userId]);
+    await c.query('delete from quick_keys where user_id = $1', [me.userId]);
     if (deleteAccount) await c.query('delete from "user" where id = $1', [me.userId]);
   });
 }
@@ -222,7 +223,8 @@ async function insert(c, table, fid, rowId, cols) {
 const SEE = {
   people: 'family_id = $1', events: 'family_id = $1',
   // Present ideas are hidden from whoever they're for.
-  items: `family_id = $1 and (kind <> 'gift' or data->>'for' is distinct from $3)`,
+  // A letter someone shared is theirs until they've checked it.
+  items: `family_id = $1 and (kind <> 'gift' or data->>'for' is distinct from $3) and (kind <> 'found' or data->>'by' = $3)`,
   relays: 'family_id = $1 and $3 in (from_person, to_person)',
   memories: 'family_id = $1 and (not private or owner_user = $2)',
 };
@@ -245,6 +247,7 @@ async function apply(c, me, table, change) {
       cols.self = false; cols.reply = null; cols.replied_at = null;
       if (cols.status === 'done') cols.status = 'delivered';
     }
+    if (table === 'items' && cols.kind === 'found') cols.data = { ...cols.data, by: me.personId };
     if (table === 'memories') { cols.owner_user = me.userId; cols.owner_person = me.personId; }
     await insert(c, table, me.familyId, change.id, cols);
   } else if (change.op === 'update') {
@@ -270,7 +273,7 @@ async function apply(c, me, table, change) {
   } else if (change.op === 'remove') {
     const where = `${SEE[table]} ${REMOVE[table] || ''}`;
     const { rowCount, rows } = await c.query(`delete from ${table} as x where ${where}${uses(where, 2)}${uses(where, 3)} and id = $4 returning to_jsonb(x) as data`, [...who, change.id]);
-    if (rowCount && table !== 'relays' && !['shop', 'lift', 'sorted'].includes(rows[0].data.kind)) {
+    if (rowCount && table !== 'relays' && !['shop', 'lift', 'found', 'usuals', 'sorted'].includes(rows[0].data.kind)) {
       const { data } = rows[0];
       await c.query(`insert into trash (family_id, kind, id, data, owner_user, deleted_by) values ($1, $2, $3, $4, $5, $6)
         on conflict (family_id, kind, id) do update set data = excluded.data, owner_user = excluded.owner_user, deleted_by = excluded.deleted_by, deleted_at = now()`,

@@ -13,6 +13,7 @@ import { startOfDay, addDays } from './parser.js';
 import { splitList } from './understand.js';
 import { now, fmtTime, nameOf, eventsFor, whoLabel } from './brain.js';
 import { buildIcs, readRule } from './shared/ics.js';
+import { bought, notBought, runningLow } from './shared/usuals.js';
 import { AISLES, aisleFor } from './shared/aisles.js';
 import { renderKit, renderRenewals, routineContext } from './routines.js';
 import { gifts, renderGifts } from './gifts.js';
@@ -57,11 +58,20 @@ export function addShopping(list, by = store.state.meId) {
   return added;
 }
 
+// Remembers what gets bought, to suggest it when it's probably running out.
+function learn(change) {
+  let u = store.state.items.find((x) => x.id === 'usuals');
+  const things = change(u?.things || {});
+  if (things === (u?.things || {})) return;
+  if (u) u.things = things; else if (Object.keys(things).length) store.state.items.push({ id: 'usuals', kind: 'usuals', things });
+}
+const low = () => runningLow(store.state.items.find((x) => x.id === 'usuals')?.things, items('shop').filter((x) => !x.done).map((x) => x.text), now());
+
 // "Got the milk": ticks off whatever matches. Returns what it ticked.
 export function tickOffShopping(list) {
   const plain = (x) => x.toLowerCase().replace(/(?:es|s)$/, '');
   const off = items('shop').filter((x) => !x.done && list.some((w) => plain(w) === plain(x.text)));
-  for (const x of off) x.done = true;
+  for (const x of off) { x.done = true; learn((t) => bought(t, x.text, now())); }
   if (off.length) save();
   return off.map((x) => x.text);
 }
@@ -355,6 +365,7 @@ function renderShopping() {
   const list = items('shop');
   const open = list.filter((x) => !x.done);
   const done = list.filter((x) => x.done);
+  const usual = low();
   const groups = {};
   for (const x of open) (groups[x.cat || 'Other'] ||= []).push(x);
   const order = [...AISLES.map(([n]) => n), 'Other'].filter((n) => groups[n]);
@@ -368,6 +379,8 @@ function renderShopping() {
       <input name="text" placeholder="Milk, eggs, bread…" aria-label="Add to the shopping list">
       <button class="btn primary sm" type="submit">${I.plus}Add</button>
     </form>
+    ${usual.length ? `<div class="section"><h2>Probably running low</h2>${usual.length > 1 ? '<button class="link" data-action="usual-all">Add all</button>' : ''}</div>
+      <div class="chips wrap">${usual.map((x) => `<button type="button" class="chip" data-action="usual-add" data-id="${esc(x.key)}" aria-label="Add ${esc(x.text)}">${I.plus}${esc(x.text)}</button>`).join('')}</div>` : ''}
     ${open.length ? order.map((n) => `<div class="section"><h2>${esc(n)}</h2></div><div class="card list">${groups[n].map(row).join('')}</div>`).join('')
       : '<div class="card empty">The list is empty. Add things above, or type “we need milk” in the box at the bottom of any screen.</div>'}
     ${done.length ? `<div class="section"><h2>In the trolley</h2><button class="link" data-action="shop-clear">Clear ${done.length}</button></div>
@@ -645,7 +658,9 @@ export function homeClick(a, el, id, ui) {
   const find = () => s.items.find((x) => x.id === id);
   switch (a) {
     case 'home-tab': ui.homeTab = id; history.replaceState(null, '', `#home&${id}`); rerender(); return true;
-    case 'shop-toggle': { const x = find(); if (x) { x.done = !x.done; save(); } return true; }
+    case 'shop-toggle': { const x = find(); if (x) { x.done = !x.done; learn((t) => (x.done ? bought : notBought)(t, x.text, now())); save(); } return true; }
+    case 'usual-add': { const x = low().find((y) => y.key === id); if (x) { addShopping([x.text]); save(); } return true; }
+    case 'usual-all': { snapshot(); const added = addShopping(low().map((x) => x.text)); save(); toast(`Added ${added.length} to the list`, added.join(', '), { undo: true }); return true; }
     case 'shop-delete': snapshot(); s.items = s.items.filter((x) => x.id !== id); save(); toast('Removed', '', { undo: true }); return true;
     case 'shop-clear': snapshot(); s.items = s.items.filter((x) => !(x.kind === 'shop' && x.done)); save(); toast('Cleared the ticked things', '', { undo: true }); return true;
     case 'shop-share': {

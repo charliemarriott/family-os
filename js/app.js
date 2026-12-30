@@ -23,6 +23,8 @@ import { initAhead, renderAhead, aheadClick } from './ahead.js';
 import { initLifts, liftLabel, liftSection, liftClick } from './lifts.js';
 import { understand, withAnswer } from './understand.js';
 import { act, applyChange, ctxNow } from './act.js';
+import { readFiles } from './reader.js';
+import { initQuick, quickCard, quickClick, foundCard, dropFound } from './quick.js';
 import { initMuse, museCard, museClick } from './muse.js';
 
 const DAY = 864e5;
@@ -191,6 +193,7 @@ function renderToday() {
       </article>
 
       ${renderAhead(t)}
+      ${foundCard()}
       ${guideCard(ui)}
       ${forMe.length ? `
       <div class="section"><h2>For you</h2><a class="link" href="#messages">All messages</a></div>
@@ -572,6 +575,7 @@ function renderSettings() {
       ${mode !== 'demo' ? '<div class="row" style="margin-top:10px"><button class="btn sm" data-action="test-ai">Test the AI</button></div>' : ''}
     </div>
 
+    ${quickCard()}
     ${museCard()}
     ${linkedCalendarsCard()}
     ${backend.isDemo ? '' : calendarLinkCard()}
@@ -829,14 +833,16 @@ The school office`;
 function emailSheet(prefill = '') {
   openSheet(`
     <h2>Add from a letter or email</h2>
-    <p class="sub">Paste a school letter, newsletter or booking and Family OS pulls out every date in it.</p>
+    <p class="sub">Take a photo of it, choose a PDF or screenshot, or paste the words. Family OS pulls out every date.</p>
     <form data-form="email">
+      <label class="btn primary file-btn">${I.camera}Photo or PDF<input type="file" id="letterFile" accept="image/*,application/pdf" multiple></label>
+      <p class="hint" id="letterSay" role="status">It’s read on this ${matchMedia('(max-width: 899px)').matches ? 'phone' : 'device'} and never sent anywhere.</p>
       <div class="field">
-        <label for="emailText">The letter or email</label>
+        <label for="emailText">Or paste the words</label>
         <textarea id="emailText" name="email" placeholder="Paste all of it here">${esc(prefill)}</textarea>
       </div>
       <div class="row">
-        <button class="btn primary" type="submit">Read it</button>
+        <button class="btn" type="submit">Read it</button>
         <button class="btn ghost" type="button" data-action="email-example">Try an example</button>
       </div>
       <div id="emailPreview"></div>
@@ -844,10 +850,33 @@ function emailSheet(prefill = '') {
     <p class="hint">It’s simple rules, not a person, so check what it found before adding.</p>`);
 }
 
-let found = []; // what the letter had in it
+// Someone picked photos or a PDF of the letter.
+async function letterFiles(input) {
+  const files = [...input.files].slice(0, 8);
+  if (!files.length) return;
+  const label = input.closest('.file-btn');
+  const say = (t) => { const el = $('#letterSay'); if (el) el.textContent = t; };
+  label.classList.add('busy'); input.disabled = true;
+  try {
+    const text = await readFiles(files, say);
+    if (!$('#emailText')) return; // closed while it was reading
+    if (text.replace(/[^a-z0-9]/gi, '').length < 12) { say('I couldn’t make out any words. Try again in better light, with the page flat and filling the picture.'); return; }
+    $('#emailText').value = text;
+    emailPreview(text);
+    say(found.length ? 'Check these against the letter before adding. Photos can be misread.' : 'I read it, but couldn’t find a date. The words are below if you want to fix them.');
+  } catch (e) {
+    console.warn('letter', e);
+    say(navigator.onLine === false ? 'This needs a signal the first time you use it.' : e.message?.startsWith('That ') ? e.message : 'That didn’t work. Try again, or paste the words instead.');
+  } finally { label.classList.remove('busy'); input.disabled = false; input.value = ''; }
+}
 
-function emailPreview(text) {
-  found = parseLetter(text, { people: store.state.people, meId: store.state.meId, now: now() });
+let found = []; // what the letter had in it
+let foundIn = null; // the shared letter it came from, to clear once it's been dealt with
+
+function emailPreview(text, shared = null) {
+  foundIn = shared?.id || null;
+  // "Tomorrow" in something shared yesterday means today.
+  found = parseLetter(text, { people: store.state.people, meId: store.state.meId, now: shared?.at || now() });
   const box = $('#emailPreview');
   if (!found.length) {
     box.innerHTML = '<div class="preview">I couldn’t find a date in that. Check it includes the day it’s on, like “Thursday 7th January”.</div>';
@@ -921,6 +950,14 @@ function timeRow(a = '19:00', b = '21:00') {
   return `<div class="row"><input type="time" name="ts" value="${a}" aria-label="From"><span>to</span><input type="time" name="te" value="${b}" aria-label="Until"><button type="button" class="icon-btn" data-action="remove-time" aria-label="Remove">×</button></div>`;
 }
 
+
+// Something shared from another app: a letter opens the reader, a sentence waits in the box.
+function openShared() {
+  const text = sessionStorage.getItem('familyos.shared');
+  if (!text) return;
+  sessionStorage.removeItem('familyos.shared');
+  if (text.length > 160 || text.trim().split(/\n+/).length > 3) { emailSheet(text); emailPreview(text); } else { $('#composerInput').value = text; $('#composerInput').focus(); }
+}
 
 // ---------- The text box ----------
 let toAsk = []; // questions still to settle: [{ question, options, ask, rest, text, source }]
@@ -1113,7 +1150,7 @@ function onClick(ev) {
   const relay = id ? store.state.relays.find((r) => r.id === id) : null;
   // Buttons inside a tappable card shouldn't also follow the card's link.
   if (el.tagName === 'BUTTON' && el.closest('a[href]')) ev.preventDefault();
-  if (aheadClick(a, el, id) || homeClick(a, el, id, ui) || careClick(a, el, id) || liftClick(a, el, id) || routineClick(a, el, id) || giftClick(a, el, id) || museClick(a, el)) return;
+  if (aheadClick(a, el, id) || homeClick(a, el, id, ui) || careClick(a, el, id) || liftClick(a, el, id) || routineClick(a, el, id) || giftClick(a, el, id) || museClick(a, el) || quickClick(a, el, id)) return;
 
   switch (a) {
     case 'my-settings': location.hash = '#settings'; break;
@@ -1206,7 +1243,8 @@ function onClick(ev) {
         start: found[i].start, end: found[i].end, allDay: found[i].allDay, location: found[i].location, notes: found[i].notes, source: 'email', createdBy: store.state.meId, repeat: null, repeatUntil: null, skips: [],
       }));
       store.state.events.push(...made);
-      store.save(); found = []; forceCloseSheet();
+      if (foundIn) dropFound(foundIn);
+      store.save(); found = []; foundIn = null; forceCloseSheet();
       ui.calWeekStart = mondayOf(made[0].start); ui.calDay = null;
       location.hash = '#calendar'; render();
       toast(made.length === 1 ? `Added: ${made[0].title}` : `Added ${made.length} things`, made.map(clashWith).find(Boolean) || (made.length === 1 ? `${whoLabel(made[0])} · ${eventWhen(made[0])}` : 'They’re all in the calendar.'), { undo: true });
@@ -1555,6 +1593,7 @@ async function boot() {
     applyTheme(store.state.prefs.theme);
     hideAuth();
     running = true;
+    setTimeout(openShared, 0);
     tick();
     route();
 
@@ -1625,6 +1664,7 @@ async function start() {
   document.addEventListener('click', onClick);
   document.addEventListener('submit', onSubmit);
   document.addEventListener('change', onPrefChange);
+  document.addEventListener('change', (ev) => { if (ev.target.id === 'letterFile') letterFiles(ev.target); });
   $('#scrim').addEventListener('click', closeSheet);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
   window.addEventListener('hashchange', () => { if (running) route(); });
@@ -1634,6 +1674,7 @@ async function start() {
   initAhead({ render, openEvent: (id, at) => eventSheet(id, at) });
   initRoutines({ render });
   initGifts({ render });
+  initQuick({ render: () => { if (running && !isTyping()) render(); }, openLetter: (x) => { emailSheet(x.text); emailPreview(x.text, x); } });
   initMuse({ render: () => { if (running && !isTyping()) render(); } });
   initCare({ render: () => { if (running && !isTyping()) render(); } });
   document.addEventListener('keydown', onKey);
@@ -1645,6 +1686,9 @@ async function start() {
     sessionStorage.setItem('familyos.join', join[1].toUpperCase());
     history.replaceState(null, '', location.pathname + location.search);
   }
+  // Android's Share menu opens the app with what was shared in the address.
+  const shared = new URLSearchParams(location.search).getAll('shared').filter(Boolean).join('\n').slice(0, 15000);
+  if (shared) { sessionStorage.setItem('familyos.shared', shared); history.replaceState(null, '', `${location.pathname}#today`); }
   try {
     backend = await pickBackend({ demo: new URLSearchParams(location.search).has('demo') });
   } catch (e) {

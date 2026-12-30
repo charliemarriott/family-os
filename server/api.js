@@ -15,6 +15,7 @@ import { listFeeds, addFeed, removeFeed } from './feeds.js';
 import { limit, addressOf } from './limit.js';
 import { recover, newRecoveryCode, hasRecoveryCode, checkPassword, cutOff } from './recovery.js';
 import { serveAssistant, assistantStatus, newAssistantKey, removeAssistantKey } from './mcp.js';
+import { serveQuick, quickStatus, newQuickKey, removeQuickKey } from './quick.js';
 import { buildIcs } from '../js/shared/ics.js';
 
 const TZ = 'Europe/London';
@@ -180,6 +181,9 @@ const PRIVATE = {
   'GET assistant': async ({ me }) => json(await assistantStatus(me.userId)),
   'POST assistant/new': async ({ me, req }) => json({ key: await newAssistantKey(me, await readBody(req)) }),
   'POST assistant/remove': async ({ me }) => { await removeAssistantKey(me.userId); return json({ ok: true }); },
+  'GET quick': async ({ me }) => json(await quickStatus(me.userId)),
+  'POST quick/new': async ({ me }) => { await limit('quick-key', me.userId, 20, 60); return json({ key: await newQuickKey(me) }); },
+  'POST quick/remove': async ({ me }) => { await removeQuickKey(me.userId); return json({ ok: true }); },
   'POST ai/key': async ({ me, req }) => json({ on: await aiSetKey(me, (await readBody(req)).key) }),
   'POST ai/ask': async ({ me, req }) => json(await aiAsk(me, await readBody(req))),
   'GET push': async () => json({ key: (await vapidKeys()).publicKey }),
@@ -199,7 +203,7 @@ const PRIVATE = {
 };
 
 // These show or change family things, so they're only for people who have said who they are.
-const MEMBERS = /^(feeds|trash|calendar-link|ai\/ask|assistant)(\/|$)/;
+const MEMBERS = /^(feeds|trash|calendar-link|ai\/ask|assistant|quick)(\/|$)/;
 
 async function route(req) {
   const url = new URL(req.url);
@@ -217,6 +221,7 @@ async function route(req) {
     return id ? json({ rev: await getRev(id) }) : json({ error: 'Not allowed.' }, 403);
   }
   if (req.method === 'GET' && path === 'calendar') return calendar({ url });
+  if (req.method === 'POST' && path === 'say') return serveQuick(req, readBody, assistantChanged); // likewise its own keys
   if (path === 'mcp') return serveAssistant(req, assistantChanged); // has its own keys, not sign-ins
 
   const host = req.headers.get('x-forwarded-host') || req.headers.get('host') || url.host;
