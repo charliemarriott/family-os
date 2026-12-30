@@ -7,7 +7,7 @@
 import { store, uid } from './store.js';
 import { extractWhen, startOfDay, addDays, atMinutes, personByWord } from './parser.js';
 import { now, fmtTime, fmtDay, nameOf, whoLabel, eventWhen, eventsFor, answer, liftOf, wantsLift, findLiftEvent } from './brain.js';
-import { choreDone, tickChore } from './home.js';
+import { choreDone, tickChore, mealOn, setMeal } from './home.js';
 import { clashWith, isLinked } from './care.js';
 import { away, isAway, freeParents, liftsBy } from './shared/lifts.js';
 import { dayKey } from './shared/recur.js';
@@ -24,7 +24,24 @@ const things = (text) => (text.toLowerCase().match(/[\p{L}’']{3,}/gu) || []).f
 export function trySay(text, type) {
   const t = text.trim().replace(/[.!]+$/, '').replace(/^(?:hey|hi|ok|okay|oh|yes|sorry|just)[\s,]+/i, '');
   if (type === 'shop') return jobDone(t); // "I emptied the dishwasher", not "dishwasher tablets"
-  return jobDone(t) || cantTake(t) || notGoing(t, text) || newTime(t) || lateMeal(t);
+  return noMeal(t) || jobDone(t) || cantTake(t) || notGoing(t, text) || newTime(t) || lateMeal(t);
+}
+
+// "No dinner tonight", "dinner is cancelled"
+function noMeal(t) {
+  const m = t.match(/^(?:no|cancel|scrap|skip)\s+(?:the\s+)?(?:dinner|tea|supper)\b(.*)$/i) || t.match(/^(?:(?:tonight|tomorrow)['’]s\s+|the\s+)?(?:dinner|tea|supper)(?:['’]s|\s+is)\s+(?:cancelled|canceled|off)\b(.*)$/i);
+  if (!m) return null;
+  const ref = now();
+  const w = extractWhen(/^tomorrow/i.test(t) ? 'tomorrow' : m[1], ref, { loose: true });
+  if (w.minutes !== null && w.clock || things(w.rest).length) return null; // "cancel dinner with the Smiths"
+  const day = w.date ?? startOfDay(ref);
+  const when = day === startOfDay(ref) ? 'tonight' : dayWord(day, ref);
+  const meal = mealOn(day);
+  if (!meal) return eventsFor('all', day, addDays(day, 1)).some((e) => /\b(?:dinner|tea|supper)\b/i.test(e.title)) ? null : { said: [`Nothing was planned for dinner ${when}`, ''] };
+  const { title } = meal;
+  setMeal(day, '');
+  store.save();
+  return { said: [`Taken off the meal plan: ${title}`, `Nothing’s planned for dinner ${when} now.`] };
 }
 
 // "Dinner's an hour later tonight": news for everyone, not something to eat.
@@ -42,6 +59,21 @@ function jobDone(t) {
   if (NOT_YET.test(t) || /^(?:did|do|does|has|have|is|are|was|who|what|which|why|how)\b/i.test(t)) return null; // a question, even with no question mark
   const s = store.state;
   const ref = now();
+  // "Harry and Monty have done the dishwasher"
+  const both = t.match(new RegExp(`^([\\p{L}]+)\\s+(?:and|&)\\s+([\\p{L}]+)\\s+(?:(?:have|['’]ve)\\s+)?(?:both\\s+|just\\s+)*(?:${DID}|${DID_WITH_HAS})\\s+(.+)$`, 'iu'));
+  if (both && person(both[1]) && person(both[2])) {
+    const pair = [person(both[1]).id, person(both[2]).id];
+    const all = /\b(?:chores|jobs)\b/i.test(both[3]);
+    const words2 = things(both[3]);
+    const fits = (x) => all || things(x.title).some((w) => words2.includes(w));
+    const chores = s.items.filter((x) => x.kind === 'chore' && fits(x));
+    const theirs = chores.filter((x) => pair.includes(x.who) && !choreDone(x, ref));
+    const list = theirs.length ? theirs : all ? [] : chores.filter((x) => !choreDone(x, ref)).slice(0, 1);
+    if (!list.length) return chores.length ? { said: [all ? 'Those are all ticked off already' : `${chores[0].title} is ticked off already`, ''] } : null;
+    list.forEach((x) => tickChore(x, ref));
+    store.save();
+    return { said: [`Ticked off: ${join([...new Set(list.map((x) => x.title))])}`, stars(list)] };
+  }
   // "The dishwasher's done", "dog has been fed"
   let who = null; let what = null; let itself = false;
   let m = t.match(new RegExp(`^(?:([\\p{L}]+?)(?:['’](?:s|ve)|\\s+(?:has|have))\\s+(?:just\\s+|already\\s+|now\\s+)*(?:${DID}|${DID_WITH_HAS})|(?:([\\p{L}]+)\\s+)?(?:just\\s+)?${DID})\\s+(.+)$`, 'iu'));
@@ -87,12 +119,23 @@ function jobDone(t) {
   if (again.length) return { said: [`${again[0].title} is ticked off already`, ''] };
   // "I've fed the cat", when nobody was waiting for it.
   const w = extractWhen(t, ref, { loose: true });
-  if (itself && (/\b(?:changed|booked|ordered)$/i.test(t) || matching({ about: what, date: null, text: t }).length)) return null;
+  if (itself && /\b(?:changed|booked|ordered)$/i.test(t)) return null;
+  // "Football is finished"
+  if (itself && matching({ about: what, date: startOfDay(ref), text: t }).length) return { said: ['Good. Nothing to change in the calendar', ''] };
+  if (itself && matching({ about: what, date: null, text: t }).length) return /\b(?:done|finished|completed)$/i.test(t) ? { said: ['Good. Nothing to change in the calendar', ''] } : null;
   return (itself || /^i(?:['’]?ve| have)\s/i.test(t)) && w.date === null && w.minutes === null && !/\b(?:booked|bought|got|made|put|set)\b/i.test(t) ? { said: ['Good. That wasn’t on your lists, so there’s nothing to tick off', ''] } : null;
 }
 
 // "Has Harry done the dishwasher?"
 export function doneAnswer(text) {
+  // "Who fed the cat?"
+  const by = text.trim().match(new RegExp(`^who(?:['’]s|\\s+has)?\\s+(?:${DID}|${DID_WITH_HAS})\\s+(.+?)\\??$`, 'i'));
+  if (by) {
+    const words = things(by[1]);
+    const list = store.state.items.filter((x) => x.kind === 'chore' && things(x.title).some((w) => words.includes(w)));
+    if (!list.length) return null;
+    return list.slice(0, 4).map((x) => `${x.title} is ${nameOf(x.who)}’s job, and it ${choreDone(x, now()) ? 'has been ticked off' : 'hasn’t been ticked off yet'}.`).join(' ');
+  }
   const m = text.trim().match(new RegExp(`^(?:has|have|did|is|are)\\s+(.+?)\\s+(?:been\\s+)?(?:${DID}|${DID_WITH_HAS}|do|empty|feed|put|take|make|walk|clean|tidy|hoover|load|wash|lay|set)\\b\\s*(.*?)\\??$`, 'i'));
   if (!m) return null;
   const who = person(m[1]);
@@ -105,6 +148,23 @@ export function doneAnswer(text) {
   const left = list.filter((x) => !choreDone(x, t));
   const each = (x) => `${x.title} (${nameOf(x.who)})`;
   return left.length ? `Not yet. Still to do: ${join(left.slice(0, 4).map(each))}.` : `Yes, ${list.length > 1 ? 'all done' : `it’s ticked off: ${each(list[0])}`}.`;
+}
+
+// "How long is swimming?", "what time does football finish?"
+export function lengthAnswer(text) {
+  const t = text.trim().replace(/\?+$/, '');
+  const long = t.match(/^how long(?:['’]s|\s+(?:is|does|will))\s+(?!it\b|until\b|till\b)(.+?)(?:\s+(?:last|take|be|go on(?: for)?|for))?$/i);
+  const m = long || t.match(/^(?:what time|when)(?:['’]s|\s+(?:does|do|is|will))\s+(.+?)\s+(?:finish(?:ing|ed)?|end(?:ing)?|over|done)\b(.*)$/i);
+  if (!m) return null;
+  const r = search(`${m[1]} ${long ? '' : m[2] || ''}`, t);
+  if (!things(r.about).length) return null;
+  const e = matching(r)[0];
+  if (!e) return null;
+  if (e.allDay) return `${e.title} is down as all day, ${eventWhen(e).replace(', all day', '')}.`;
+  const mins = Math.round((e.end - e.start) / MIN);
+  const h = Math.floor(mins / 60);
+  const lasts = [h ? `${h} ${h === 1 ? 'hour' : 'hours'}` : '', mins % 60 ? `${mins % 60} minutes` : ''].filter(Boolean).join(' ');
+  return long ? `${e.title} is ${lasts}, ${fmtTime(e.start)} to ${fmtTime(e.end)} ${dayWord(e.start, now())}.` : `${e.title} finishes at ${fmtTime(e.end)} ${dayWord(e.start, now())}.`;
 }
 
 function stars(list) {
@@ -170,18 +230,21 @@ const search = (about, text) => {
 };
 
 // ---------- "Harry isn't going to football" ----------
-function notGoing(t, text) {
+function notGoing(said, text) {
+  // "Monty isn't well so no swimming tomorrow"
+  const t = said.replace(/^([\p{L}]+?)(?:['’](?:s|m)|\s).*?\s*\bso\s+(?:there['’]s\s+)?no\s+(?=\S)/iu, (all, n) => (person(n) ? `${n} isn't going to ` : all));
   const m = t.match(/^([\p{L}]+?)(?:['’](?:s|m|re)\s+not|\s+(?:is|am|are)\s+not|\s+(?:isn|aren|won|can)['’]?t|\s+cannot|\s+will\s+not)\s+(?:be\s+)?(?:(?:going|able|coming|get|make|go|come)\b\s*(?:to\s+)?(?:(?:go|make|get)\s+(?:to\s+)?)?|at\s+|doing\s+)(.+)$/iu);
   const who = m && person(m[1]);
   if (!who) return null;
   const r = search(m[2], text);
   const list = matching(r).filter((e) => (e.people.includes(who.id) || e.people.includes('all')) && !(r.about && !things(r.about).length));
+  if (!list.length && t !== said) return { ask: { question: 'I can’t find that in the calendar. Shall I let everyone know?', text, options: [{ label: 'Tell everyone', text: `tell everyone ${said}` }, { label: 'Just a to-do for me', text: `to-do: ${said}` }] } };
   if (!list.length) return null;
   const name = (e) => `${e.title}, ${eventWhen(e)}`;
   const once = (e) => e.repeat && oneDay(r);
   return { ask: {
     question: `Take ${who.id === store.state.meId ? 'you' : who.name} off this?`, text,
-    options: [...list.slice(0, 3).map((e) => ({ label: name(e), event: e.id, at: e.start, ...(isLinked(e) || (e.repeat && !once(e)) ? { op: 'open' } : e.people.length > 1 || e.people.includes('all') ? { op: 'leave', who: who.id, once: !!e.repeat } : { op: 'delete', once: !!e.repeat }) })), { label: 'Tell everyone', text: `tell everyone ${t}` }],
+    options: [...list.slice(0, 3).map((e) => ({ label: name(e), event: e.id, at: e.start, ...(isLinked(e) || (e.repeat && !once(e)) ? { op: 'open' } : e.people.length > 1 || e.people.includes('all') ? { op: 'leave', who: who.id, once: !!e.repeat } : { op: 'delete', once: !!e.repeat }) })), { label: 'Tell everyone', text: `tell everyone ${said}` }],
   } };
 }
 
@@ -189,7 +252,7 @@ function notGoing(t, text) {
 const NUMBER = { a: 1, an: 1, one: 1, two: 2, three: 3, half: 0.5 };
 function newTime(said) {
   // "Football's at 6 instead of 5"
-  const t = said.replace(/^(.+?)(?:['’]s|\s+(?:is|will be))\s+(?:now\s+)?at\s+(\S+(?:\s*[ap]m)?)\s+(?:instead of|not)\s+(?:at\s+)?\d\S*(?:\s*[ap]m)?/i, '$1 starts at $2');
+  const t = said.replace(/^(.+?)(?:['’]s|\s+(?:is|will be))\s+(?:now\s+)?at\s+(\S+(?:\s*[ap]m)?)\s+(?:instead of|not)\s+(?:at\s+)?\d\S*(?:\s*[ap]m)?/i, '$1 starts at $2').replace(/\bat (midnight|midday|noon)\b/i, (all, w) => (/^midn/i.test(w) ? 'at 12am' : 'at 12pm'));
   let m = t.match(/^(.+?)(?:['’]s|\s+(?:is|will be|starts?|finish(?:es)?|has moved|has been moved))?\s+(half an|an|one|two|three|\d{1,3})\s*(hours?|hrs?|min(?:ute)?s?)\s+(later|earlier)\b(.*)$/i);
   let change = null;
   if (m) {
@@ -200,13 +263,17 @@ function newTime(said) {
     m = t.match(/^(.+?)\s+(?:now\s+|will\s+)?(starts?|starting|begins?|finish(?:es)?|finishing|ends?|ending)\s+(?:now\s+)?(?:at\s+)?(half(?: past)?\s+)?(\d{1,2})(?:[:.](\d\d))?\s*(am|pm)?(?=$|\s)(?!\s*(?:hours?|min))(.*)$/i);
     if (!m) return null;
     const h = +m[4]; const mi = m[3] ? 30 : +(m[5] || 0);
-    if (h > 23 || mi > 59) return null;
+    if (h > 23 || mi > 59) {
+      const about = search(`${m[1]} ${m[7] || ''}`, t);
+      return things(about.about).length && matching(about).length ? { ask: { question: 'What time is that?', text: said, options: [], ask: 'when', rest: `${m[1]} ${m[2]}` } } : null;
+    }
     const ends = /^(?:fin|end)/i.test(m[2]);
     const pm = m[6]?.toLowerCase();
     change = (e) => {
       const day = startOfDay(e.start);
       const hours = pm ? [(h % 12) + (pm === 'pm' ? 12 : 0)] : h > 12 ? [h] : [h % 12, (h % 12) + 12];
-      const times = hours.map((x) => atMinutes(day, x * 60 + mi)).filter((x) => !ends || x > e.start);
+      const times = (ends ? [...hours, ...hours.map((x) => x + 24)] : hours).map((x) => atMinutes(day, x * 60 + mi)) // it may run past midnight
+       .filter((x) => !ends || x > e.start);
       const old = ends ? e.end : e.start;
       const at = times.sort((a, b) => Math.abs(a - old) - Math.abs(b - old))[0];
       if (!at) return null;

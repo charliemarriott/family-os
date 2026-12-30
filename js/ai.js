@@ -12,7 +12,7 @@ import { store, uid } from './store.js';
 import { planFor, extractWhen, startOfDay, addDays, personByWord } from './parser.js';
 import { understand, withAnswer } from './understand.js';
 import { act, ctxNow } from './act.js';
-import { freeAnswer, doneAnswer } from './say.js';
+import { freeAnswer, doneAnswer, lengthAnswer } from './say.js';
 import { aisleFor } from './shared/aisles.js';
 import { now, fmtTime, fmtDay, eventsFor, whoLabel, nameOf, createRelay, relayForSender, liftOf, wantsLift, setLift, problemsFor } from './brain.js';
 import { liftAction } from './lifts.js';
@@ -293,7 +293,7 @@ function answerQuestion(text) {
   const t = now();
   const lower = text.toLowerCase().trim().replace(/^(?:(?:can|could|would|will) (?:you|u) |please )*(?:tell me|show me|check|see|find out) (?=wh|how|if|the|my)/, '');
 
-  const free = freeAnswer(text) || doneAnswer(text);
+  const free = freeAnswer(text) || doneAnswer(text) || lengthAnswer(text);
   if (free) return { reply: free, actions: [] };
 
   // "remember that ..." / "note that ..."

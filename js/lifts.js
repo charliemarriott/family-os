@@ -61,7 +61,8 @@ export function liftClick(action, el, id) {
 // "I'll take Harry to football Thursday", "Dad's picking Monty up from swimming".
 // Returns what was done, or null if it wasn't about a lift we know of.
 export function tryLift(text) {
-  const m = text.trim().match(/^([a-z]+)(?:['’](?:ll|s|m|re))?\s+(?:(?:will|is|am|can|be)\s+)*(?:take|taking|drive|driving|drop|dropping|collect|collecting|pick|picking|fetch|fetching|run|running)\s+(.+)$/i);
+  // "I'll do the football run"
+  const m = text.trim().replace(/\b(?:do|doing)\s+(?:the\s+)?(.+?)\s+(?:run|lift|drop[- ]?off|pick[- ]?up)\b/i, 'take $1').match(/^([a-z]+)(?:['’](?:ll|s|m|re))?\s+(?:(?:will|is|am|can|be)\s+)*(?:take|taking|drive|driving|drop|dropping|collect|collecting|pick|picking|fetch|fetching|run|running)\s+(.+)$/i);
   if (!m) return null;
   const who = personByWord(m[1], store.state.people, store.state.meId);
   if (!who) return null;

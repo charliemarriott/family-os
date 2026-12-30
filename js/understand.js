@@ -42,7 +42,7 @@ export function parseHome(text, ref, people = []) {
   let m = t.match(new RegExp(`^(?:add|put|stick|pop|chuck|get|need)\\s+(.+?)\\s+(?:to|on|onto|in)\\s+${LIST}\\??$`, 'i'));
   if (m && !/\b(?:calendar|diary)\b/i.test(m[1])) return shop(m[1]);
   m = t.match(new RegExp(`^(?:take|remove|delete|cross|tick|scratch|knock)\\s+(.+?)\\s+(?:off|from|off of)\\s+${LIST}$`, 'i')) || t.match(new RegExp(`^(?:take|cross|tick)\\s+off\\s+(.+?)(?:\\s+(?:from|on)\\s+${LIST})?$`, 'i'))
-    || t.match(/^(?:i(?:['’]?ve| have)?\s+(?:just\s+)?(?:got|bought)|(?:just\s+)?(?:got|bought)|don['’]?t need(?: any)?(?: more)?|we don['’]?t need(?: any)?(?: more)?|no more)\s+(.+?)(?:\s+(?:any ?more|now))?$/i);
+    || t.match(/^(?:(?:i|we)(?:['’]?ve| have)?\s+(?:just\s+|already\s+)?(?:got|bought)(?:\s+(?:plenty of|enough|some))?|(?:just\s+)?(?:got|bought)|don['’]?t need(?: any)?(?: more)?|we don['’]?t need(?: any)?(?: more)?|no more)\s+(.+?)(?:\s+(?:any ?more|now))?$/i);
   if (m && (/^(?:take|remove|delete|cross|tick|scratch|knock)/i.test(t) || known(m[1]))) return { type: 'shop-off', items: splitList(m[1]) };
 
   m = t.match(/^(?:shopping(?:\s+list)?)\s*[:,–-]?\s+(.+)$/i);

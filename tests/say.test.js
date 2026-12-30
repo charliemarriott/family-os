@@ -181,3 +181,45 @@ test('not being able to do any lifts that day offers each one', (t) => {
   say(r.choices[0].text);
   assert.equal(store.state.relays[0].action.event, 'f');
 });
+
+test('dinner called off, and shopping we already have', (t) => {
+  for (const text of ['no dinner tonight', 'dinner is cancelled']) {
+    const s = family(t, { items: [{ id: 'm', kind: 'meal', date: '2026-05-06', title: 'Curry', ingredients: [] }] });
+    assert.match(say(text), /Curry/);
+    assert.equal(s.items.length, 0, text);
+    t.mock.timers.reset();
+  }
+  const s = family(t, { items: [{ id: 'x', kind: 'shop', text: 'Milk', done: false }] });
+  say('we’ve got milk');
+  assert.equal(s.items[0].done, true);
+});
+
+test('being ill, doing a run, and two people sharing a job', (t) => {
+  let s = family(t);
+  let r = demoAnswer('Kit isn’t well so no swimming on Friday');
+  assert.deepEqual([r.choices[0].op, r.choices[0].event, s.events.length], ['delete', 's', 2]);
+  r = demoAnswer('Kit isn’t well so no swimming tomorrow'); // it isn't on tomorrow
+  assert.equal(r.choices[0].label, 'Tell everyone');
+  say('I’ll do the football run');
+  assert.deepEqual(s.items.filter((x) => x.kind === 'lift').map((x) => [x.event, x.by]), [['f', 'mum']]);
+  say('Sam and Kit have done the dishwasher');
+  assert.equal(done(s), 'a');
+  t.mock.timers.reset();
+  s = family(t);
+  say('Sam and Kit have done their jobs');
+  assert.equal(done(s), 'a,b');
+});
+
+test('ending at midnight, times that don’t exist, and how long things last', (t) => {
+  const s = family(t, { events: [ev('p', 'Party', ['mum'], at(9, 20)), ev('f', 'Football', ['sam'], at(7, 17))] });
+  say('party ends at midnight');
+  assert.equal(s.events[0].end, at(10));
+  const r = demoAnswer('football finishes at 25');
+  assert.equal(r.reply, 'What time is that?');
+  demoAnswer('7pm', r);
+  assert.equal(s.events[1].end, at(7, 19));
+  assert.equal(say('how long is football?'), 'Football is 2 hours, 5pm to 7pm tomorrow.');
+  assert.equal(say('what time does football finish'), 'Football finishes at 7pm tomorrow.');
+  assert.match(say('football is finished'), /^Good/);
+  assert.equal(s.events.length, 2);
+});
