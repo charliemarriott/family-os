@@ -1130,7 +1130,7 @@ function setTime(e, w, text = '') {
 
 function tidyTitle(text, people, meId) {
   let t = stripLeadingNames(text.replace(/[*_|]+/g, ' ').replace(/^(?:\w+\s+){1,2}news\s*:\s*/i, '').replace(/^[\s:,.–-]+/, '').replace(/^(?:(?:date|when|day)\s*:|dates?$)\s*/i, '').replace(/^please\s+(?!note|remember|be\b)/i, ''), people, meId);
-  t = t.replace(/^(?:please\s+(?:note|remember|be aware)(?:\s+that)?|just a reminder(?:\s+that)?|(?:a\s+)?reminder(?:\s+that)?:?|we (?:are|will be) (?:pleased|delighted|excited|holding|having|running)(?:\s+to\s+(?:invite (?:you|everyone|parents|all)(?: \w+){0,3}? to|\w+))?|we (?:have|will have)|there (?:will be|is)|(?:the\s+)?(?:children|pupils|students) (?:will be|are)|(?:this|it) (?:will be|is)|(?:our|the|a|an)\s)\s*/i, '');
+  t = t.replace(/^(?:please\s+(?:note|remember|be aware)(?:\s+that)?|just a reminder(?:\s+(?:that|about))?|(?:(?:i['’]?m\s+)?just\s+)?(?:to say|to let you know|writing to say|letting you know|a (?:quick )?note to say)(?:\s+that)?|(?:a\s+)?reminder(?:\s+that)?:?|we (?:are|will be) (?:pleased|delighted|excited|holding|having|running)(?:\s+to\s+(?:invite (?:you|everyone|parents|all)(?: \w+){0,3}? to|\w+))?|we (?:have|will have)|there (?:will be|is)|(?:the\s+)?(?:children|pupils|students) (?:will be|are)|(?:this|it) (?:will be|is)|(?:our|the|a|an)\s)\s*/i, '');
   t = t.replace(/^(?:our|the|a|an)\s+/i, '');
   t = t.replace(/^(?:hi|hello|dear)\b[^,]{0,30},\s*/i, '').replace(/^(?:this is\s+)?(?:just\s+)?(?:confirming|to confirm|confirmation of)\s+(?:your|the)?\s*/i, '');
   t = t.split(/\s+(?:is|are)\s*(?:on\s*)?,|\s*,\s*,|,\s*(?:(?:on|at|in)\s+(?:the|our)\b|£|meet\b|(?:finish|start)$)|\s+(?:is|has|have|are)\s+(?:been\s+)?moved\b/i)[0].replace(/\s+(?:this|next) week$/i, '');
