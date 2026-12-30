@@ -135,6 +135,12 @@ export function stillToBuy(items, now, tz) {
 
 // ---------- Everything ----------
 // `group: false` lists every lift by itself instead of "4 lifts to sort".
+const BRING = [
+  [/\bworld book day\b|\b(?:fancy dress|dress(?:ing)?[- ]up)\b/i, 'a costume'],
+  [/\b(?:cake|bake) sale\b/i, 'cakes'],
+  [/\bchristmas jumper day\b/i, 'a Christmas jumper'],
+];
+
 export function spot(family, personId, now, tz, { group = true } = {}) {
   const { people, events, relays = [] } = family;
   const items = family.items || [];
@@ -349,6 +355,22 @@ export function spot(family, personId, now, tz, { group = true } = {}) {
       add({
         key: `party|${e.id}|${e.start}`, kind: 'party', start: e.start, title: `${e.title} is ${dayWord(e.start, now, tz)}`, why: `${who(e)} may need a present and a card.`,
         say: `${e.title} is ${dayWord(e.start, now, tz)}, so a present may be needed.`, fixes: [{ type: 'shop', label: 'Add one to the shopping list', items: [item], done: true }],
+      });
+    }
+  }
+
+  // ----- School days that need something bought or made -----
+  if (parent) {
+    const kids = people.filter((p) => p.role !== 'parent' && !p.independent);
+    for (const e of occurrencesIn(events, dayStart(now, tz, 1), now + 8 * DAY, tz)) {
+      const need = BRING.find(([re]) => re.test(e.title))?.[1];
+      const off = kids.filter((k) => goes(e, k.id));
+      if (!need || !off.length || /^(?:no|cancelled)\b|\bcancelled\b/i.test(e.title)) continue;
+      const item = `${need[0].toUpperCase()}${need.slice(1)} for ${e.title}`;
+      if (items.some((x) => x.kind === 'shop' && x.text === item)) continue;
+      add({
+        key: `bring|${e.id}|${e.start}`, kind: 'party', start: e.start, title: `${e.title} is ${dayWord(e.start, now, tz)}`, why: `${join(off.map((k) => k.name))} may need ${need}.`,
+        say: `${e.title} is ${dayWord(e.start, now, tz)}, so ${join(off.map((k) => k.name))} may need ${need}.`, fixes: [{ type: 'shop', label: 'Add it to the shopping list', items: [item], done: true }],
       });
     }
   }

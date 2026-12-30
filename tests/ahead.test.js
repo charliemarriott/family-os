@@ -220,3 +220,14 @@ test('notifications lead with what needs doing, and nothing extra is sent', () =
   assert.ok(worthSaying({ start: at(9, 10) }, now, TZ)); assert.ok(!worthSaying({ start: at(8, 10) }, now, TZ));
   assert.equal(fit(['a'.repeat(100), 'b'.repeat(100), 'c'.repeat(50)]), `${'a'.repeat(100)} ${'c'.repeat(50)}`);
 });
+
+test('a costume or cakes are remembered a week before', () => {
+  const book = day('b', 'World Book Day', ['sam'], 9);
+  const [p] = see({ events: [book] });
+  assert.match(p.say, /^World Book Day is .*, so Sam may need a costume\.$/);
+  assert.deepEqual(p.fixes[0].items, ['A costume for World Book Day']);
+  assert.deepEqual(see({ events: [book], items: [{ id: 's', kind: 'shop', text: 'A costume for World Book Day' }] }), []);
+  assert.deepEqual(see({ events: [book] }, 'sam'), []);
+  assert.deepEqual(see({ events: [day('c', 'Cake sale cancelled', ['sam'], 9)] }), []);
+  assert.deepEqual(see({ events: [day('d', 'Fancy dress', ['jo'], 9)] }), []);
+});
