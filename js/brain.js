@@ -59,7 +59,7 @@ export function fmtIn(ms, ref = now()) {
   if (diff < HOUR) return `in ${Math.round(diff / MIN)} min`;
   if (diff < 1.5 * HOUR) return 'in about an hour';
   if (diff < 12 * HOUR) return `in ${Math.round(diff / HOUR)} hours`;
-  return `${fmtDay(ms, ref).toLowerCase() === 'tomorrow' ? 'tomorrow' : fmtDay(ms, ref)} at ${fmtTime(ms)}`;
+  return `${fmtDay(ms, ref).replace(/^To/, 'to')} at ${fmtTime(ms)}`;
 }
 
 export function eventWhen(e, ref = now()) {

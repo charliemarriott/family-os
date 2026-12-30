@@ -7,7 +7,8 @@
   },
   "scripts": {
     "dev": "node tests/serve.js",
-    "test": "node --test tests/*.test.js"
+    "test": "node --test tests/*.test.js",
+    "test:family": "node --test tests/browser/*.test.js"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.6.0",

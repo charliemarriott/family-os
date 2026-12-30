@@ -28,6 +28,25 @@ export function diff(base, local) {
   return { inserts, updates, removes };
 }
 
+// Some columns hold several things at once, so they're mixed part by part:
+// ticking a chore on one phone and renaming it on another keeps both.
+// `old` is what the change was made from.
+function mergeList(old, ours, theirs) {
+  const has = (list, x) => (list || []).some((y) => same(x, y));
+  return [...(theirs || []).filter((x) => has(ours, x) || !has(old, x)), ...(ours || []).filter((x) => !has(old, x) && !has(theirs, x))];
+}
+function mergeData(old, ours, theirs) {
+  const out = { ...theirs };
+  for (const k of new Set([...Object.keys(old || {}), ...Object.keys(ours)])) {
+    if (same(ours[k], old?.[k])) continue;
+    if (k === 'log') out[k] = mergeList(old?.[k], ours[k], theirs[k]);
+    else if (ours[k] === undefined) delete out[k];
+    else out[k] = ours[k];
+  }
+  return out;
+}
+export const PARTS = { data: mergeData, skips: mergeList };
+
 // What to show after fetching: their changes, plus ours that haven't been sent.
 export function merge(base, local, remote) {
   const out = new Map();
@@ -38,7 +57,7 @@ export function merge(base, local, remote) {
     // Once a message has been answered, a phone that was offline can't reopen it.
     if (theirs.status === 'done' && 'chases' in theirs && old.status !== 'done') { out.set(id, theirs); continue; }
     const row = { ...theirs };
-    for (const k of Object.keys(ours)) if (!same(ours[k], old[k])) row[k] = ours[k];
+    for (const k of Object.keys(ours)) if (!same(ours[k], old[k])) row[k] = PARTS[k] ? PARTS[k](old[k], ours[k], theirs[k]) : ours[k];
     out.set(id, row);
   }
   // New here and not sent yet. If it was in `base`, someone else deleted it.

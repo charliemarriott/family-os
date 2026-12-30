@@ -59,6 +59,8 @@ export function avatar(id, size = '') {
 }
 
 // ---------- Pop-up panels ----------
+let whenClosed = () => {};
+export const onSheetClosed = (fn) => { whenClosed = fn; };
 let openedFrom = null; // what to go back to when the panel closes
 
 export function openSheet(html, { locked = false } = {}) {
@@ -90,12 +92,22 @@ export function closeSheet() {
   $('#app').inert = false;
   if (openedFrom?.isConnected) openedFrom.focus({ preventScroll: true });
   openedFrom = null;
+  whenClosed();
 }
 
 export function forceCloseSheet() {
   $('#scrim').dataset.locked = '';
   closeSheet();
 }
+
+// ---------- Forms ----------
+// Did they change this box? What they left alone may have been changed by
+// someone else while the panel was open, so it isn't saved over the top.
+export const touched = (form, name) => [...form.querySelectorAll(`[name="${name}"]`)].some((x) => {
+  if (x.matches('select')) return x.selectedIndex !== Math.max(0, [...x.options].findIndex((o) => o.defaultSelected));
+  return x.matches('[type=checkbox]') ? x.checked !== x.defaultChecked : x.value !== x.defaultValue;
+});
+export const onlyTouched = (form, data, names = {}) => Object.fromEntries(Object.entries(data).filter(([k]) => touched(form, names[k] || k)));
 
 // ---------- Undo ----------
 let undoSnap = null;

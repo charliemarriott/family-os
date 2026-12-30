@@ -328,7 +328,7 @@ const CHANGE = {
     async run(f, a) {
       const day = dayKey(readTime(a.date).ms, TZ); const old = f.items.find((x) => x.kind === 'meal' && x.date === day);
       const data = { date: day, title: capital(a.dinner.trim()), ingredients: a.ingredients, by: f.me.personId };
-      return { changes: { items: [old ? { op: 'update', id: old.id, patch: { data } } : { op: 'insert', id: newId(), row: { kind: 'meal', data } }] }, result: { planned: { date: day, dinner: data.title }, ...(old ? { instead_of: old.title } : {}) } };
+      return { changes: { items: [old ? { op: 'update', id: old.id, patch: { data } } : { op: 'insert', id: `meal-${day}`, row: { kind: 'meal', data } }] }, result: { planned: { date: day, dinner: data.title }, ...(old ? { instead_of: old.title } : {}) } };
     },
   },
   who_is_taking_them: {

@@ -5,7 +5,7 @@ import { startOfDay, addDays, extractWhen, personByWord } from './parser.js';
 import { now, nameOf } from './brain.js';
 import { dayKey } from './shared/recur.js';
 import { kitOn, isPacked, renewals, renewalsDue, runsOut, nextDate, schoolOut } from './shared/routines.js';
-import { esc, I, avatar, openSheet, forceCloseSheet, toast, markUndo } from './ui.js';
+import { esc, I, avatar, openSheet, forceCloseSheet, toast, markUndo, onlyTouched } from './ui.js';
 
 const DAYS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
 const LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -172,7 +172,7 @@ export function routineSubmit(form, kind) {
   const put = (data) => {
     markUndo(store.snapshot());
     const old = form.dataset.id && find(form.dataset.id);
-    if (old) Object.assign(old, data); else s.items.push({ id: uid(), kind, ...data });
+    if (old) Object.assign(old, onlyTouched(form, data, { days: 'day' })); else s.items.push({ id: uid(), kind, ...data });
     forceCloseSheet();
   };
   if (kind === 'kit') {

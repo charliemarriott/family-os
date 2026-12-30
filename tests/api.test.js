@@ -381,6 +381,27 @@ test('someone’s own assistant (Muse) can use Family OS as them', options, asyn
   await assert.rejects(muse.use('whats_on'));
 });
 
+test('changes to different parts of the same thing are both kept', options, async () => {
+  await jo.sync({ items: [add('job', { kind: 'chore', data: { title: 'Bins', stars: 1, note: 'x', log: [{ date: '2031-01-01', by: 'sam' }] } })], events: [add('sw', event({ repeat: 'week' }))] });
+  const from = { data: { title: 'Bins', stars: 1, note: 'x', log: [{ date: '2031-01-01', by: 'sam' }] } };
+  await sam.sync({ items: [{ op: 'update', id: 'job', from, patch: { data: { ...from.data, log: [...from.data.log, { date: '2031-01-02', by: 'sam' }] } } }], events: [{ op: 'update', id: 'sw', from: { skips: [] }, patch: { skips: ['2031-01-08'] } }] });
+  const { note, ...rest } = from.data;
+  await jo.sync({ items: [{ op: 'update', id: 'job', from, patch: { data: { ...rest, stars: 3, log: [] } } }], events: [{ op: 'update', id: 'sw', from: { skips: [] }, patch: { skips: ['2031-01-15'] } }] });
+  const d = await jo.load();
+  assert.deepEqual(d.tables.items.find((x) => x.id === 'job').data, { title: 'Bins', stars: 3, log: [{ date: '2031-01-02', by: 'sam' }] });
+  assert.deepEqual(d.tables.events.find((x) => x.id === 'sw').skips.sort(), ['2031-01-08', '2031-01-15']);
+  // A phone on an older version doesn't say what it changed it from, and still works.
+  await sam.sync({ items: [{ op: 'update', id: 'job', patch: { data: { title: 'Old' } } }] });
+  assert.deepEqual((await jo.load()).tables.items.find((x) => x.id === 'job').data, { title: 'Old' });
+  assert.equal((await jo.sync({ items: [{ op: 'update', id: 'job', from: { data: {} }, patch: { data: { title: 'y'.repeat(30000) } } }] })).refused, 1);
+  // The same dinner planned twice: the first stays.
+  const dinner = (title) => add('meal-2031-02-01', { kind: 'meal', data: { date: '2031-02-01', title } });
+  assert.equal((await jo.sync({ items: [dinner('Pie')] })).refused, 0);
+  assert.equal((await jo.sync({ items: [dinner('Pie')] })).refused, 0); // sent twice after a bad signal
+  assert.equal((await sam.sync({ items: [dinner('Curry')] })).refused, 1);
+  await jo.sync({ items: ['job', 'meal-2031-02-01'].map((id) => ({ op: 'remove', id })), events: [{ op: 'remove', id: 'sw' }] });
+});
+
 test('nobody can answer a message for someone else, or change what they were asked', options, async () => {
   const action = { type: 'event', title: 'Cinema', start: 1, end: 2, people: ['sam'] };
   await sam.sync({ relays: [add('f1', relay('sam', 'jo', { status: 'done', reply: 'Yes', action, self: true })), add('f2', relay('sam', 'jo', { status: 'delivered' }))] });

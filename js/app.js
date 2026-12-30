@@ -6,7 +6,7 @@ import {
   now, tick, fmtTime, fmtDay, fmtDate, fmtAgo, fmtIn, eventWhen, nameOf, isFor, eventsFor, whoLabel,
   sendNow, answer, snooze, relayForRecipient, relayForSender, relayStatus, nudgesFor, rundownFor, ifYes,
 } from './brain.js';
-import { $, esc, I, avatar, openSheet, closeSheet, forceCloseSheet, toast, markUndo, takeUndo, rebaseUndo, applyTheme } from './ui.js';
+import { $, esc, I, avatar, openSheet, closeSheet, forceCloseSheet, toast, markUndo, takeUndo, rebaseUndo, applyTheme, touched, onlyTouched, onSheetClosed } from './ui.js';
 import { pickBackend, hasOnline } from './backend/index.js';
 import { REPEATS, dayKey } from './shared/recur.js';
 import { showSignIn, showFamilySetup, showPickPerson, showLoading, hideAuth, inviteFromLink } from './auth.js';
@@ -93,8 +93,10 @@ function fullRundown(id, t) {
   return { ...rd, lines: [...(extra[0]?.startsWith('Weather') ? [extra.shift()] : []), ...rd.lines, ...extra] };
 }
 
-function render() {
+// `quiet` is for keeping up with the clock: it leaves the screen alone if nothing on it changed.
+function render({ quiet = false } = {}) {
   if (!store.state?.meId) return;
+  newDay();
   renderNav();
   $('#pageTitle').textContent = TITLES[ui.tab];
   const subs = {
@@ -112,17 +114,34 @@ function render() {
   const screens = { today: renderToday, calendar: renderCalendar, messages: renderMessages, home: () => renderHome(ui), ask: renderAsk, family: renderFamily, settings: renderSettings, memory: renderMemory, kitchen: renderKitchen };
   // Redrawing shouldn't replay the entrance, lose your place in a row of
   // names, or make VoiceOver start again from the top.
-  view.classList.toggle('enter', ui.drawn !== ui.tab);
   const same = ui.drawn === ui.tab;
+  const html = netBanner() + (ui.tab === 'kitchen' ? '' : viewAsBanner()) + screens[ui.tab]();
+  ui.stale = false;
+  if (quiet && same && html === ui.html) return;
+  ui.html = html;
+  view.classList.toggle('enter', !same);
   ui.drawn = ui.tab;
   const places = same ? [...view.querySelectorAll('.chips, .seg')].map((x) => x.scrollLeft) : [];
   const on = same && view.contains(document.activeElement) ? document.activeElement.dataset : null;
-  view.innerHTML = netBanner() + (ui.tab === 'kitchen' ? '' : viewAsBanner()) + screens[ui.tab]();
+  view.innerHTML = html;
   view.querySelectorAll('.chips, .seg').forEach((x, i) => { if (places[i]) x.scrollLeft = places[i]; });
   if (on?.action) [...view.querySelectorAll(`[data-action="${on.action}"]`)].find((x) => ['id', 'day', 'n', 'at'].every((k) => x.dataset[k] === on[k]))?.focus({ preventScroll: true });
   if (ui.tab === 'kitchen') startKitchenClock();
-  if (ui.tab === 'ask') requestAnimationFrame(() => window.scrollTo(0, document.body.scrollHeight));
+  const chat = `${store.state.chat.length}${ui.askBusy}`;
+  if (ui.tab === 'ask' && (!same || chat !== ui.chat)) requestAnimationFrame(() => window.scrollTo(0, document.body.scrollHeight));
+  ui.chat = chat;
   if (ui.tab === 'today') maybeAutoRundown();
+}
+
+// Left open past midnight: "this week" and "today" have moved on.
+function newDay() {
+  const today = startOfDay(now());
+  if (ui.day && ui.day !== today) {
+    if (ui.calWeekStart === mondayOf(ui.day)) ui.calWeekStart = null;
+    if (ui.mealWeek === mondayOf(ui.day)) ui.mealWeek = null;
+    if (ui.calDay === ui.day) ui.calDay = null;
+  }
+  ui.day = today;
 }
 
 function netBanner() {
@@ -367,7 +386,7 @@ function renderMessages() {
 
 function timesText(p) {
   const f = (m) => fmtTime(atMinutes(now(), m));
-  return (p.goodTimes || []).map(([a, b]) => `${f(a)}–${f(b)}`).join(', ') || 'Any time';
+  return (p.goodTimes || []).map(([a, b]) => `${f(a)}–${f(b)}`).join(', ') || 'Any time from 8am to 8pm';
 }
 
 function isStandalone() {
@@ -780,7 +799,8 @@ function saveEvent(form) {
   const who = [...form.querySelectorAll('[name=who]:checked')].map((x) => x.value);
   if (!who.length) { toast('Pick at least one person'); return; }
   const shown = occurrenceAt(e, +form.dataset.at);
-  const allDay = f.allDay.checked;
+  const changed = (...names) => names.some((n) => touched(form, n));
+  let allDay = f.allDay.checked;
   let start = fromInputs(f.date.value, allDay ? '00:00' : f.from.value || '09:00');
   let end;
   if (allDay) {
@@ -794,18 +814,25 @@ function saveEvent(form) {
     // Ends before it starts: it runs past midnight.
     if (end <= start) end = addDays(end, 1);
   }
-  const repeat = f.repeat.value || null;
+  const repeat = (changed('repeat') ? f.repeat.value : e.repeat) || null;
   snapshot();
   // They were looking at one date of a series, so shift the first one by the same number of days.
   if (e.repeat && repeat && shown.start !== e.start) {
     const back = Math.round((startOfDay(shown.start) - startOfDay(e.start)) / DAY);
     start = addDays(start, -back); end = addDays(end, -back);
   }
-  Object.assign(e, {
-    title: f.title.value.trim(), people: who.length === store.state.people.length && who.length > 1 ? ['all'] : who, start, end, allDay,
-    location: f.location.value.trim(), notes: f.notes.value.trim(), repeat,
-    repeatUntil: repeat && f.until.value ? addDays(fromInputs(f.until.value), 1) - 1 : null, skips: repeat ? e.skips || [] : [],
-  });
+  // Only what they changed, in case someone else changed the rest meanwhile.
+  if (!changed('date', 'allDay', 'from', 'to') && !(e.repeat && !repeat)) ({ start, end, allDay } = e);
+  // Dates deleted from a series move along with it.
+  const moved = ['day', 'weekday'].includes(repeat) ? 0 : Math.round((startOfDay(start) - startOfDay(e.start)) / DAY);
+  const skips = !repeat ? [] : (e.skips || []).map((k) => (moved ? dayKey(addDays(fromInputs(k), moved)) : k));
+  Object.assign(e, { start, end, allDay, repeat, skips });
+  if (changed('title')) e.title = f.title.value.trim();
+  if (changed('who')) e.people = who.length === store.state.people.length && who.length > 1 ? ['all'] : who;
+  if (changed('location')) e.location = f.location.value.trim();
+  if (changed('notes')) e.notes = f.notes.value.trim();
+  if (!repeat) e.repeatUntil = null;
+  else if (changed('until')) e.repeatUntil = f.until.value ? addDays(fromInputs(f.until.value), 1) - 1 : null;
   store.save(); forceCloseSheet(); render();
   toast('Saved', `${e.title} · ${whoLabel(e)}`, { undo: true });
 }
@@ -880,11 +907,11 @@ function personSheet(id) {
   const p = isNew
     ? { id: '', name: '', role: 'child', colour: PERSON_COLOURS[store.state.people.length % PERSON_COLOURS.length], goodTimes: [[7 * 60 + 30, 8 * 60 + 15], [19 * 60, 21 * 60]] }
     : store.person(id);
-  const hhmm = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  const hhmm = (m) => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
   openSheet(`
     <h2>${isNew ? 'Add someone' : esc(p.name)}</h2>
     <p class="sub">${isNew ? 'Add a family member.' : 'Name, colour and good times to reach them.'}</p>
-    <form data-form="person" data-id="${p.id}">
+    <form data-form="person" data-id="${p.id}" data-colour="${p.colour}" data-times="${esc(JSON.stringify(p.goodTimes || []))}">
       <div class="field"><label for="pName">Name</label><input id="pName" name="name" value="${esc(p.name)}" required autocomplete="off"></div>
       <div class="field"><label for="pNote">About them</label><input id="pNote" name="note" value="${esc(p.note || '')}" placeholder="e.g. Youngest, at primary school" autocomplete="off">
         <p class="hint" style="margin:0">Helps the assistant understand the family.</p></div>
@@ -1440,11 +1467,16 @@ function onSubmit(ev) {
     const toMin = (v) => { const [h, m] = v.split(':').map(Number); return h * 60 + m; };
     const starts = [...form.querySelectorAll('[name=ts]')].map((x) => x.value);
     const ends = [...form.querySelectorAll('[name=te]')].map((x) => x.value);
-    const goodTimes = starts.map((s, i) => [toMin(s), toMin(ends[i])]).filter(([a, b]) => !isNaN(a) && !isNaN(b) && b > a);
+    // Midnight at the end of a window means the end of the day.
+    const goodTimes = starts.map((s, i) => [toMin(s), toMin(ends[i]) || (ends[i] ? 1440 : NaN)]).filter(([a, b]) => !isNaN(a) && !isNaN(b));
+    if (goodTimes.some(([a, b]) => b <= a)) { toast('Check the good times', 'Each one has to end after it starts, and by midnight.'); return; }
     snapshot();
     if (form.dataset.id) {
       const p = store.person(form.dataset.id);
-      Object.assign(p, { name, colour: form.colour.value, role: form.role.value, goodTimes, note: form.note.value.trim(), birthday: form.birthday.value, independent: form.independent.checked });
+      if (!p) { forceCloseSheet(); toast('They’ve gone', 'Someone else took them off the list.'); return; }
+      Object.assign(p, onlyTouched(form, { name, role: form.role.value, note: form.note.value.trim(), birthday: form.birthday.value, independent: form.independent.checked }));
+      if (form.colour.value !== form.dataset.colour) p.colour = form.colour.value;
+      if (JSON.stringify(goodTimes) !== form.dataset.times) p.goodTimes = goodTimes;
     } else {
       const base = name.toLowerCase().replace(/[^a-z0-9]+/g, '') || 'person';
       let pid = base; let n = 2;
@@ -1529,8 +1561,15 @@ function route() {
   if (ui.tab !== 'ask') window.scrollTo(0, 0);
 }
 
-// Redrawing the screen would throw away what they're typing.
-const isTyping = () => !$('#sheet').hidden || !!document.activeElement?.matches('#view input:not([type=checkbox]), #view textarea, #view select');
+// Redrawing the screen would throw away what they're typing, or a reply they've half written.
+const isTyping = () => !$('#sheet').hidden || !!document.activeElement?.matches('#view input:not([type=checkbox]), #view textarea, #view select')
+  || [...document.querySelectorAll('#view input:not([type=checkbox]), #view textarea')].some((x) => x.value !== x.defaultValue);
+// So it waits, and catches up as soon as they've finished.
+function draw(opts) {
+  if (!running) return;
+  if (isTyping()) ui.stale = true; else render(opts);
+}
+const catchUp = () => { if (ui.stale) draw(); };
 
 let booting = false;
 let running = false;
@@ -1566,22 +1605,23 @@ async function boot() {
       const changed = net.online !== ui.net.online || (net.pending !== ui.net.pending && (!net.online || ui.tab === 'settings'));
       ui.net = net;
       if (net.refused) toast('A change couldn’t be saved', 'Family OS put it back how it was.');
-      if (changed && !isTyping()) render();
+      if (changed) draw();
     });
     backend.subscribe((fresh) => {
       if (!fresh?.family) return;
       rebaseUndo(store.state, { ...store.state, ...fresh });
       store.applyRemote(fresh);
       tick();
-      if (!isTyping()) render();
+      draw();
     }, store.state);
 
     // Keep the world moving while the app is open.
-    setInterval(() => { if (tick() && !isTyping()) render(); notifyNew(); }, 30e3);
+    setInterval(() => { draw({ quiet: !tick() }); notifyNew(); }, 30e3);
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState !== 'visible' || !store.state?.meId) return;
       // Phones freeze apps in the background, so catch up before showing anything old.
-      if (backend.refresh) backend.refresh().then(() => { if (!isTyping()) render(); });
+      draw({ quiet: true });
+      if (backend.refresh) backend.refresh().then(() => draw({ quiet: !tick() }));
       else { tick(); render(); notifyNew(); }
     });
   } catch (e) {
@@ -1628,12 +1668,14 @@ async function start() {
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
   window.addEventListener('hashchange', () => { if (running) route(); });
   setupComposer();
+  onSheetClosed(catchUp);
+  document.addEventListener('focusout', () => setTimeout(catchUp, 400));
   initHome({ render });
   initLifts(render);
   initRoutines({ render });
   initGifts({ render });
-  initMuse({ render: () => { if (running && !isTyping()) render(); } });
-  initCare({ render: () => { if (running && !isTyping()) render(); } });
+  initMuse({ render: () => draw() });
+  initCare({ render: () => draw() });
   document.addEventListener('keydown', onKey);
   if (new URLSearchParams(location.search).has('embed')) document.body.classList.add('embed');
 
