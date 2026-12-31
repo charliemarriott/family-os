@@ -397,7 +397,7 @@ function answerQuestion(text) {
   if (!list.length) return { reply: `Nothing in the calendar for ${label} ${span}.`, actions: [] };
   const items = list.map((e) => `${e.title}${pid === 'all' ? ` (${whoLabel(e)})` : ''} ${e.allDay ? 'all day' : `at ${fmtTime(e.start)}`}${to - from > 1.5 * DAY ? ` ${fmtDay(e.start)}` : ''}`);
   const whoHas = label === 'you' ? 'you’ve got' : `${label} has`;
-  return { reply: `${capital(span)}, ${whoHas} ${items.length === 1 ? 'one thing' : `${items.length} things`}: ${items.join('; ')}.`, actions: [] };
+  return { reply: `${capital(span)}, ${whoHas} ${items.length === 1 ? 'one thing' : `${items.length} things`}:${items.length === 1 ? ` ${items[0]}.` : items.map((x) => `\n${x}`).join('')}`, actions: [] };
 }
 
 // Coming events with a word in common, soonest first.

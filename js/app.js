@@ -453,6 +453,7 @@ function renderAsk() {
       ${ui.askBusy ? '<div class="bubble assistant thinking"><span></span><span></span><span></span></div>' : ''}
     </div>
     ${chat.length && !ui.askBusy ? '' : `<div class="card list asks">${suggestions().map((s) => `<button class="list-item" data-action="ask-suggest" data-text="${esc(s)}"><span class="tx">${esc(s)}</span><span class="chev">${I.right}</span></button>`).join('')}</div>`}
+    ${chat.length && !ui.askBusy && !chat.at(-1).choices?.length ? `<div class="chips next">${suggestions().filter((s) => !chat.slice(-4).some((m) => m.text === s)).slice(0, 4).map((s) => `<button class="chip" data-action="ask-suggest" data-text="${esc(s)}">${esc(s)}</button>`).join('')}</div>` : ''}
     ${chat.length ? '<div class="row" style="margin-top:6px"><button class="btn sm ghost" data-action="clear-chat">Clear this conversation</button></div>' : ai}`;
 }
 

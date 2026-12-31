@@ -924,3 +924,5 @@ body.sheet-open { overflow: hidden; }
 .avatar.duo.lg { font-size: 20px; }
 .check-row .by .avatar.duo { font-size: 9px; }
 .chips + .aisles, .chips + .card.list { margin-top: 14px; }
+.avatars .avatar.duo + .avatar, .avatars .avatar + .avatar.duo { margin-left: -2px; }
+.chips.next { margin-top: 16px; }
