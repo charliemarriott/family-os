@@ -413,6 +413,7 @@ body.typing .composer { bottom: 0; padding-bottom: calc(8px + var(--safe-bottom)
 @keyframes fade { from { opacity: 0; } }
 
 .people-pick { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+.people-pick.one { display: flex; justify-content: center; margin: 6px 0 18px; }
 .people-pick button {
   display: flex; flex-direction: column; align-items: center; gap: 8px;
   padding: 18px 10px; border-radius: 16px; border: 1px solid var(--line); background: var(--card-2);

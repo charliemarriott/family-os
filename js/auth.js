@@ -228,7 +228,19 @@ export function showFamilySetup(backend, user, { onReady }) {
 export function showPickPerson(backend, loaded, { onReady }) {
   const free = loaded.people.filter((p) => !p.userId || p.userId === loaded.user.id);
   const taken = loaded.people.filter((p) => p.userId && p.userId !== loaded.user.id);
-  show(`
+  let sentTo = '';
+  try { sentTo = decodeURIComponent(sessionStorage.getItem('familyos.joinAs') || ''); } catch { /* a broken link */ }
+  const you = free.find((p) => p.id === sentTo);
+  if (you) {
+    show(`
+      <h1>Are you ${esc(you.name)}?</h1>
+      <p class="sub">So Family OS can show you your own day, messages and nudges in ${esc(loaded.family.name)}.</p>
+      <div class="people-pick one"><span class="avatar lg" style="--c:${you.colour}">${esc(you.name.charAt(0))}</span></div>
+      <button class="btn primary wide" data-pick="${esc(you.id)}" type="button">Yes, I’m ${esc(you.name)}</button>
+      <button class="btn wide" data-auth="not-me" type="button" style="margin-top:10px">No, I’m someone else</button>
+      <p class="auth-error" id="authError" role="alert" hidden></p>
+    `);
+  } else show(`
     <h1>Which one are you?</h1>
     <p class="sub">So Family OS can show you your own day, messages and nudges in ${esc(loaded.family.name)}.</p>
     <div class="people-pick">
@@ -248,16 +260,17 @@ export function showPickPerson(backend, loaded, { onReady }) {
   `);
 
   screen().onclick = async (ev) => {
+    if (ev.target.closest('[data-auth="not-me"]')) { sessionStorage.removeItem('familyos.joinAs'); showPickPerson(backend, loaded, { onReady }); return; }
     const b = ev.target.closest('[data-pick]');
     if (!b) return;
-    try { await backend.claimPerson(b.dataset.pick); onReady(); } catch (e) {
+    try { await backend.claimPerson(b.dataset.pick); sessionStorage.removeItem('familyos.joinAs'); onReady(); } catch (e) {
       // Someone else may have just picked them, so show who's left.
       const fresh = await backend.loadFamily().catch(() => null);
       if (fresh?.family) showPickPerson(backend, fresh, { onReady });
       errorBox(e.message);
     }
   };
-  $('#newPerson').onsubmit = async (ev) => {
+  if (!you) $('#newPerson').onsubmit = async (ev) => {
     ev.preventDefault();
     const f = ev.target;
     const name = f.elements.name.value.trim();

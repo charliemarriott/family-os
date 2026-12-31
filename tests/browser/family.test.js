@@ -253,3 +253,18 @@ test('a question closed without answering doesn’t come back later', options, a
 });
 
 test('nothing went wrong inside any page', options, () => assert.deepEqual(problems, []));
+
+test('a normal week can be tapped in, and turns up on the other phones', options, async () => {
+  await Dad.go('today');
+  await Dad.page.evaluate("import('./js/firstday.js').then((m) => m.firstDayClick('week-start'))");
+  await Dad.tap('#sheet label:has-text("Dad")'); await Dad.tap('#sheet label:has-text("Harry")');
+  await Dad.tap('[data-title=Rugby]'); await Dad.tap('#sheet label:has-text("Wed")'); await Dad.tap('#sheet label:has-text("Sat")');
+  await Dad.tap('#sheet [type=submit]');
+  assert.equal(await Dad.page.locator('[data-action=week-undo]').count(), 2);
+  assert.equal(await Dad.tooWide(), false);
+  await Dad.tap('[data-action=week-done]');
+  await syncAll(Dad, Mum);
+  const e = await event(Mum, 'Rugby');
+  assert.deepEqual([e.repeat, e.people], ['week', ['harry']]);
+  assert.deepEqual(problems, []);
+});

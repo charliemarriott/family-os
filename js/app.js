@@ -16,6 +16,7 @@ import {
   homeClick, homeSubmit, weatherPlace, weatherAdvice,
 } from './home.js';
 
+import { initFirstDay, firstDayClick, firstDaySubmit, canPush, pushBlock, isApple } from './firstday.js';
 import { initCare, guideCard, linkedCalendarsCard, safetyRows, clashWith, careClick, careSubmit, isLinked, linkedName } from './care.js';
 import { initRoutines, routineNudges, routineLines, routineClick, routineSubmit } from './routines.js';
 import { initGifts, giftClick, giftSubmit } from './gifts.js';
@@ -309,6 +310,7 @@ function renderCalendar() {
     <div class="row" style="margin-top:10px">
       ${ui.calDay !== null ? '<button class="btn sm primary" data-action="cal-day" data-day="">Show whole week</button>' : ''}
       <button class="btn sm" data-action="email">${I.mail}Add from a letter or email</button>
+      ${store.state.events.some((e) => e.repeat) ? '' : `<button class="btn sm" data-action="week-start">${I.rotate}Add your normal week</button>`}
     </div>
     ${blocks}
     <p class="hint">To add something, type it in the box below, like <code>${esc(eg().kid)} dentist Thursday 3pm</code> or <code>${esc(eg().kid)} swimming every Tuesday 4:30pm</code>. Tap anything to change it.</p>
@@ -497,7 +499,7 @@ function renderFamily() {
     <div class="card invite">
       <div><div class="eyebrow">Invite code</div><div class="code">${esc(s.family.inviteCode || '')}</div>
       <p class="hint" style="margin:4px 0 0">${isDemo() ? 'In demo mode this only works in this browser.' : 'Send this to your family. The link fills in the code for them. Only share it with people you want in here.'}</p></div>
-      <div class="row"><button class="btn sm primary" data-action="copy-invite">${I.share}Send invite</button>${isOwner() ? '<button class="btn sm ghost" data-action="new-invite">New code</button>' : ''}</div>
+      <div class="row"><button class="btn sm primary" data-action="${isDemo() ? 'copy-invite' : 'invite-people'}">${I.share}Send invite</button>${isOwner() ? '<button class="btn sm ghost" data-action="new-invite">New code</button>' : ''}</div>
     </div>
 
     <div class="section"><h2>Who’s in it</h2><button class="link" data-action="add-person">Add someone</button></div>
@@ -542,10 +544,8 @@ function renderSettings() {
 
     <div class="section"><h2>On this phone</h2></div>
     <div class="card list">
-      <div class="list-item"><span class="tx"><b>Add to Home Screen</b>
-        <span>${isStandalone() ? 'Done. You’re using it like an app.' : 'On iPhone: open this page in Safari, tap the Share button, then “Add to Home Screen”.'}</span></span>
-        ${isStandalone() ? `<span style="color:var(--accent)">${I.check}</span>` : `<span class="chev">${I.share}</span>`}
-      </div>
+      ${isStandalone() ? `<div class="list-item"><span class="tx"><b>Add to Home Screen</b><span>Done. You’re using it like an app.</span></span><span style="color:var(--accent)">${I.check}</span></div>`
+        : `<button class="list-item" data-action="guide-install"><span class="tx"><b>Add to Home Screen</b><span>So it opens like an app. Shows you how, step by step.</span></span><span class="chev">${I.right}</span></button>`}
       ${notifyRow()}
       ${!backend.isDemo && ui.push === 'on' ? toggle('pushRundown', 'Morning rundown', `Your day at ${prefs.rundownHour}am`) + toggle('pushMessages', 'Messages and reminders', 'When it’s a good moment for you') + toggle('pushEvents', 'An hour before events', 'Parents hear about the kids’ ones too') + toggle('pushTomorrow', 'The night before', 'At 8pm, if there’s anything on tomorrow') + (p.role === 'parent' ? toggle('pushWeek', 'The week ahead', 'Sundays at 6pm, with any clashes') : '') : ''}
     </div>
@@ -644,19 +644,23 @@ function renderSettings() {
     <p class="hint center">Family OS ${backend.isDemo ? 'demo' : ''} · made for the family</p>`;
 }
 
-const canPush = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
-
 function notifyRow() {
   const permission = 'Notification' in window ? Notification.permission : 'unsupported';
   const supported = isDemo() ? permission !== 'unsupported' : canPush();
   let text; let button = '';
-  if (!supported) text = 'On iPhone, add Family OS to your Home Screen first, open it from there, then turn these on.';
-  else if (permission === 'denied') text = 'Blocked. Turn them back on for Family OS in your phone’s settings.';
-  else if (isDemo()) {
+  const block = isDemo() ? '' : pushBlock();
+  if (!supported) {
+    text = block === 'update' ? 'Your iPhone needs a newer iOS for these. In its Settings, tap General, then Software Update.'
+      : block === 'no' ? 'This browser can’t show them. Try Chrome, or Safari on a newer phone or computer.' : 'On iPhone, add Family OS to your Home Screen first, open it from there, then turn these on.';
+    if (block === 'install' || (isDemo() && isApple())) button = '<button class="btn sm primary" data-action="guide-install">Show me</button>';
+  } else if (permission === 'denied') {
+    text = 'Blocked in this phone or computer’s own settings.';
+    button = '<button class="btn sm" data-action="push-help">Fix it</button>';
+  } else if (isDemo()) {
     text = permission === 'granted' ? 'On while the demo is open.' : 'Get nudges as alerts, not just on this screen.';
     if (permission === 'default') button = '<button class="btn sm" data-action="notify">Turn on</button>';
   } else if (ui.push === 'on') {
-    text = 'On, even when your phone is locked.';
+    text = 'On, even when your phone is locked. <button class="link" data-action="push-help">Not arriving?</button>';
     button = '<span class="row"><button class="btn sm" data-action="push-test">Test</button><button class="btn sm ghost" data-action="push-off">Turn off</button></span>';
   } else {
     text = 'Get messages, reminders and your morning rundown even when your phone is locked.';
@@ -1182,7 +1186,7 @@ function onClick(ev) {
   const relay = id ? store.state.relays.find((r) => r.id === id) : null;
   // Buttons inside a tappable card shouldn't also follow the card's link.
   if (el.tagName === 'BUTTON' && el.closest('a[href]')) ev.preventDefault();
-  if (aheadClick(a, el, id) || homeClick(a, el, id, ui) || careClick(a, el, id) || liftClick(a, el, id) || routineClick(a, el, id) || giftClick(a, el, id) || museClick(a, el) || quickClick(a, el, id)) return;
+  if (aheadClick(a, el, id) || homeClick(a, el, id, ui) || careClick(a, el, id) || firstDayClick(a, el, id) || liftClick(a, el, id) || routineClick(a, el, id) || giftClick(a, el, id) || museClick(a, el) || quickClick(a, el, id)) return;
 
   switch (a) {
     case 'my-settings': location.hash = '#settings'; break;
@@ -1493,7 +1497,7 @@ function onSubmit(ev) {
     if (typed && toAsk[0]) settle({ text: withAnswer(toAsk[0], typed) });
     return;
   }
-  if (homeSubmit(form, kind) || routineSubmit(form, kind) || giftSubmit(form, kind) || careSubmit(form, kind)) return;
+  if (homeSubmit(form, kind) || routineSubmit(form, kind) || giftSubmit(form, kind) || careSubmit(form, kind) || firstDaySubmit(form, kind)) return;
 
   if (kind === 'reply') {
     const val = form.reply.value.trim();
@@ -1653,7 +1657,7 @@ async function boot() {
     if (!isDemo()) {
       ui.net = { online: !loaded.offline, pending: false };
       checkServerAI().then((on) => { if (on) render(); });
-      if (canPush()) backend.renewPush().then((on) => { ui.push = on ? 'on' : 'off'; if (ui.tab === 'settings') render(); }).catch(() => { ui.push = 'off'; });
+      if (canPush()) backend.renewPush().then((on) => { ui.push = on ? 'on' : 'off'; draw(); }).catch(() => { ui.push = 'off'; draw(); });
     }
     backend.onStatus?.((net) => {
       const changed = net.online !== ui.net.online || (net.pending !== ui.net.pending && (!net.online || ui.tab === 'settings'));
@@ -1733,13 +1737,16 @@ async function start() {
   initQuick({ render: () => draw(), openLetter: (x) => { emailSheet(x.text); emailPreview(x.text, x); } });
   initMuse({ render: () => draw() });
   initCare({ render: () => draw() });
+  initFirstDay({ render });
   document.addEventListener('keydown', onKey);
   if (new URLSearchParams(location.search).has('embed')) document.body.classList.add('embed');
 
   showLoading('Opening Family OS…');
-  const join = location.hash.match(/^#join=([\w-]{4,40})/);
+  const join = location.hash.match(/^#join=([\w-]{4,40})(?:&as=([^&]{1,60}))?/);
   if (join) {
     sessionStorage.setItem('familyos.join', join[1].toUpperCase());
+    // The link may say who it was sent to. They still get asked.
+    if (join[2]) sessionStorage.setItem('familyos.joinAs', join[2]); else sessionStorage.removeItem('familyos.joinAs');
     history.replaceState(null, '', location.pathname + location.search);
   }
   // Android's Share menu opens the app with what was shared in the address.
