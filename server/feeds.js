@@ -40,7 +40,33 @@ export function cleanUrl(text) {
   if (u.protocol !== 'https:' || u.port || u.username || u.href.length > 2000 || isIP(u.hostname.replace(/^\[|\]$/g, '')) || !u.hostname.includes('.')) throw new Refused('That doesn’t look like a calendar link.');
   // Copying our own calendar into itself would double it every time.
   if (allowedOrigin(u.origin) || u.hostname === 'family-os-ten-orpin.vercel.app') throw new Refused('That’s this family’s own calendar.');
-  return u.href;
+  return calendarFile(u).href;
+}
+
+// People paste the link they can find, which is often the page about a calendar
+// and not the calendar. Where the file's address follows from it, use that.
+function calendarFile(u) {
+  if (u.hostname === 'calendar.google.com' && !u.pathname.includes('/ical/')) {
+    let id = u.searchParams.get('src') || u.searchParams.get('cid') || '';
+    if (id && !id.includes('@')) id = Buffer.from(id, 'base64').toString('utf8');
+    if (/^[^\s@/]+@[\w.#-]+$/.test(id)) return new URL(`https://calendar.google.com/calendar/ical/${encodeURIComponent(id)}/public/basic.ics`);
+    // Their own calendar's page, or its settings: only they can see that.
+    if (/^\/calendar\/(?:u\/\d+\/)?(?:r\b|$)/.test(`${u.pathname.replace(/\/$/, '')}`)) throw new Refused('That’s the page you see when you’re signed in to Google, so Family OS can’t open it. It needs the “Secret address in iCal format” from that calendar’s settings.');
+  }
+  if (/^outlook\.(?:live|office|office365)\.com$/.test(u.hostname)) u.pathname = u.pathname.replace(/\/calendar\.html$/i, '/calendar.ics');
+  return u;
+}
+
+// A school or club page often has a "Subscribe" link in it. Finds that.
+export function linkIn(html, base) {
+  const links = [...html.matchAll(/(?:href|data-url)\s*=\s*["']([^"']{5,2000})["']/gi)].map((m) => m[1].replace(/&amp;/g, '&').trim());
+  const full = (x) => { try { return new URL(x.replace(/^webcals?:/i, 'https:'), base).href; } catch { return null; } };
+  const unique = (list) => [...new Set(list.map(full).filter(Boolean))];
+  const subscribe = unique(links.filter((x) => /^webcals?:/i.test(x)));
+  if (subscribe.length) return subscribe[0];
+  // Lots of .ics links are one for each event, which isn't the whole calendar.
+  const files = unique(links.filter((x) => /\.ics(?:[?#]|$)|\/ical\//i.test(x)));
+  return files.length === 1 ? files[0] : null;
 }
 
 function get(url, hops = 0) {
@@ -158,7 +184,8 @@ async function apply(familyId, feed, found) {
   });
 }
 
-const read = async (url, now) => readCalendar(await net.get(url), now - 7 * DAY, now + 200 * DAY);
+const fromText = (ics, now) => readCalendar(ics, now - 7 * DAY, now + 200 * DAY);
+const read = async (url, now) => fromText(await net.get(url), now);
 
 // Looks at any calendars not checked lately. Returns the new version if something changed.
 export async function refreshFeeds(familyId, now = Date.now()) {
@@ -185,16 +212,25 @@ export async function listFeeds(me) {
 
 export async function addFeed(me, { url, name, people, busyOnly }) {
   if (!me.personId) throw new Refused('Join a family first.', 403);
-  const link = cleanUrl(url);
   if (typeof name !== 'string' || !name.trim() || name.length > 60) throw new Refused('Give the calendar a name.');
   if (!Array.isArray(people) || !people.length || people.length > 50 || !people.every((p) => /^[\w-]{1,60}$/.test(p))) throw new Refused('Pick who it’s for.');
   const [{ n }] = await query('select count(*)::int as n from feeds where family_id = $1', [me.familyId]);
   if (n >= 15) throw new Refused('That’s the most calendars you can link. Remove one first.');
   const now = Date.now();
   let found;
-  try { found = await read(link, now); } catch (e) {
+  let link = cleanUrl(url);
+  try {
+    const page = await net.get(link);
+    if (!/^\s*(?:\ufeff)?BEGIN:VCALENDAR/i.test(page) && /<(?:!doctype|html|head|body)\b/i.test(page)) {
+      const inside = linkIn(page, link);
+      if (!inside) throw new Refused('That’s a web page, and there’s no calendar to link on it. Look for a button like “Subscribe” or “Add to calendar”, hold your finger on it, and copy that link.');
+      link = cleanUrl(inside);
+      found = await read(link, now);
+    } else found = fromText(page, now);
+  } catch (e) {
     if (e instanceof Refused) throw e;
     console.warn('new calendar failed', e.message);
+    if (/\/public\/basic\.ics$/.test(link)) throw new Refused('That Google calendar isn’t public, so Family OS needs its secret address instead. In Google Calendar’s settings it’s called “Secret address in iCal format”.');
     throw new Refused('Couldn’t open that link. Check you copied all of it, and that it’s the secret or public iCal one.');
   }
   const feed = { id: randomBytes(6).toString('hex'), url: link, name: name.trim(), people, busy_only: !!busyOnly };

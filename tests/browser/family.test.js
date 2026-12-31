@@ -177,7 +177,7 @@ test('dates in a photo, a PDF and a scanned PDF', options, async () => {
   await pg.setContent(`<img style="width:100%" src="data:image/png;base64,${scan.toString('base64')}">`); const scanned = await pg.pdf();
   await c.close();
   for (const [name, mimeType, buffer, want] of [['a.png', 'image/png', png, /disco/i], ['b.pdf', 'application/pdf', pdf, /Parents evening/i], ['c.pdf', 'application/pdf', scanned, /Sports day/i]]) {
-    await Mum.go('calendar'); await Mum.tap('[data-action=email]');
+    await Mum.go('calendar'); await Mum.tap('[data-action=bring]'); await Mum.tap('#sheet [data-action=email]');
     await Mum.page.setInputFiles('#letterFile', { name, mimeType, buffer });
     await Mum.page.waitForSelector('#emailPreview .preview', { timeout: 40000 });
     assert.match(await Mum.page.evaluate(() => document.querySelector('#emailPreview').innerText + [...document.querySelectorAll('#emailPreview input')].map((x) => x.value).join()), want, name);

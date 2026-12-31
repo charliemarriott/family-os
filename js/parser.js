@@ -1056,6 +1056,23 @@ export function parseLetter(raw, ctx) {
     const m = bits[i].text.match(PAIR);
     if (m) bits.splice(i, 1, ...[...m[1].split(/\s*,\s*(?=.*\d)/), m[2]].map((d, k) => ({ ...bits[i], text: bits[i].text.replace(m[0], `${d} ${m[3]}`), ...(k && { item: true }) })));
   }
+  // "INSET days: Monday 4 January, Friday 12 February", and term tables: "Spring term, 5 January, 25 March".
+  const FULL = new RegExp(`(?:${DAY_RE.replace('(', '(?:')},?\\s+)?\\d{1,2}(?:st|nd|rd|th)?\\s+${MON_RE.replace('(', '(?:')}(?:\\s+20\\d\\d)?(?![\\w:.]*\\d)`, 'gi');
+  for (let i = bits.length - 1; i >= 0; i--) {
+    const { text } = bits[i];
+    const all = [...text.matchAll(FULL)];
+    if (all.length < 2 || RANGE.test(text)) continue;
+    const gaps = all.slice(1).map((m, k) => text.slice(all[k].index + all[k][0].length, m.index).trim());
+    const label = (text.slice(0, all[0].index) + text.slice(all.at(-1).index + all.at(-1)[0].length)).replace(/[\s:,.–-]+$/, '').trim();
+    if (label.length < 4) continue;
+    if (gaps.every((g) => /^(?:,|and|&|, and)$/i.test(g))) bits.splice(i, 1, ...all.map((m) => ({ text: `${label}: ${m[0]}`, item: true })));
+    else if (all.length === 2 && !gaps[0]) {
+      const [a, b] = all.map((m) => extractWhen(m[0], now).date);
+      if (a === null || b === null || b <= a) continue;
+      if (b - a < 60 * DAY) bits.splice(i, 1, { text: `${label}: ${all[0][0].replace(/\s+20\d\d$/, '')} to ${all[1][0]}`, item: true });
+      else bits.splice(i, 1, { text: `${label} starts: ${all[0][0]}`, item: true }, { text: `${label} ends: ${all[1][0]}`, item: true });
+    }
+  }
   const explicit = bits.some((b) => NUM_DATE.test(b.text));
   const today = startOfDay(now);
   const everyone = findPeople(raw, people, meId).filter((p) => p !== 'all');
@@ -1082,7 +1099,12 @@ export function parseLetter(raw, ctx) {
       const label = text.match(/^(?:time|when|where|venue|location|place|meet(?:ing)?(?: point)?)\s*[:–-]\s*(.+)$/i);
       const w = extractWhen(text, now);
       const wants = /\b(bring|wear|pack|need(?:s|ed)?|pay|cost|collect(?:ed)?|return)\b/i.test(text);
-      if (last && /^(?:where|venue|location|place)\b/i.test(text) && label) last.location = show(label[1]).slice(0, 120);
+      const home = /\b(?:returns?|returning|back (?:at|by|in school)|home (?:at|by)|collect(?:ed|ion)?|pick(?:ed)?[ -]?up)\b/i.test(text) && !/\b(?:leav\w+|depart\w*|sett?\w* off|starts?|from)\b/i.test(text);
+      if (last && home && w.minutes !== null && !last.deadline) {
+        // "The coach returns at 3.45pm" is when it finishes, not when it starts.
+        if (!last.allDay && atMinutes(startOfDay(last.start), w.minutes) > last.start) last.end = atMinutes(startOfDay(last.start), w.minutes);
+        else last.notes = [last.notes, show(text)].filter(Boolean).join('\n').slice(0, 1000);
+      } else if (last && /^(?:where|venue|location|place)\b/i.test(text) && label) last.location = show(label[1]).slice(0, 120);
       else if (last && last.allDay && !last.deadline && w.minutes !== null && (label || /^(?:from\s+)?\d/.test(text) || /\b(starts?|begins?|doors|from|at)\b/i.test(text)) && last.end - last.start <= 1.1 * DAY) setTime(last, w, text);
       else if (last && wants) last.notes = [last.notes, show(text)].filter(Boolean).join('\n').slice(0, 1000);
       else if (text.length < 70 && !/[.!?,]$/.test(text) && !/^(dear|hi|hello|thanks|thank you|kind regards|yours|best)\b/i.test(text)) heading = show(text.replace(/[:\s]+$/, ''));
@@ -1110,7 +1132,8 @@ export function parseLetter(raw, ctx) {
       continue;
     }
     // "The disco is in the hall": what, then where.
-    const where = show(w.rest).replace(/[\s:,.–-]+$/, '').match(/^(.{3,}?)\s+(?:is|are|will be)\s+(?:in|at)\s+(?:the|our)\s+([\p{L}’' ]{3,40}?)(?:\s+(?:on|at|from))?$/iu);
+    const where = show(w.rest).replace(/[\s:,.–-]+$/, '').match(/^(.{3,}?)\s+(?:is|are|will be)\s+(?:in|at)\s+(?:the|our)\s+([\p{L}’' ]{3,40}?)(?:\s+(?:on|at|from))?$/iu)
+      || show(w.rest).match(/^(.{3,}?)\s+(?:is|are|will be)\s+(?:in|at)\s+(\p{Lu}[\p{L}’']*(?:\s+\p{Lu}[\p{L}’']*){0,4})(?=\s*(?:[,.!]|$))/u);
     let title = tidyTitle(where ? where[1] : show(w.rest), people, meId);
     const untitled = title.length < 4 && !heading;
     if (title.length < 4) title = heading || tidyTitle(subject, people, meId) || 'From a letter';
@@ -1127,6 +1150,9 @@ export function parseLetter(raw, ctx) {
     if (wrong) e.check = wrong.q.replace(/ Which .*$/, '');
     else if (loose) e.check = 'It only says the day, so check this is the right week.';
     if (!allDay) setTime(e, w, text);
+    // "and is every Thursday until half term"
+    const each = !until && !deadline && text.match(new RegExp(`\\b(?:every|each)\\s+(?:week|${DAY_RE})\\b`, 'i'));
+    if (each && (!each[1] || dayIndex(each[1]) === new Date(w.date).getDay())) e.repeat = 'week';
     const wants = !deadline && show(text).match(/\b((?:bring|wear|pack)\b[^.]{3,100})/i);
     if (wants) e.notes = capitalise(wants[1]);
     out.push(e);
@@ -1139,7 +1165,7 @@ export function parseLetter(raw, ctx) {
   // Just the one: the subject line usually says it best.
   if (out.length < 2 && single.type === 'event') {
     const one = out[0];
-    return [{ location: '', notes: '', ...single, ...(one && { location: one.location, notes: one.notes, start: one.start, end: one.end, allDay: one.allDay, ...(one.check && { check: one.check }) }), ...(one && !subject && { title: one.title }) }];
+    return [{ location: '', notes: '', ...single, ...(one && { location: one.location, notes: one.notes, start: one.start, end: one.end, allDay: one.allDay, ...(one.check && { check: one.check }), ...(one.repeat && { repeat: one.repeat }) }), ...(one && !subject && { title: one.title }) }];
   }
   return out.sort((a, b) => a.start - b.start).slice(0, 40);
 }
@@ -1161,12 +1187,14 @@ function setTime(e, w, text = '') {
 function tidyTitle(text, people, meId) {
   let t = stripLeadingNames(text.replace(/[*_|]+/g, ' ').replace(/^(?:\w+\s+){1,2}news\s*:\s*/i, '').replace(/^[\s:,.–-]+/, '').replace(/^(?:(?:date|when|day)\s*:|dates?$)\s*/i, '').replace(/^please\s+(?!note|remember|be\b)/i, ''), people, meId);
   t = t.replace(/^(?:please\s+(?:note|remember|be aware)(?:\s+that)?|just a reminder(?:\s+(?:that|about))?|(?:(?:i['’]?m\s+)?just\s+)?(?:to say|to let you know|writing to say|letting you know|a (?:quick )?note to say)(?:\s+that)?|(?:a\s+)?reminder(?:\s+that)?:?|we (?:are|will be) (?:pleased|delighted|excited|holding|having|running)(?:\s+to\s+(?:invite (?:you|everyone|parents|all)(?: \w+){0,3}? to|\w+))?|we (?:have|will have)|there (?:will be|is)|(?:the\s+)?(?:children|pupils|students) (?:will be|are)|(?:this|it) (?:will be|is)|(?:our|the|a|an)\s)\s*/i, '');
-  t = t.replace(/^(?:our|the|a|an)\s+/i, '');
+  t = t.replace(/^(?:our|the|a|an|also|and|oh|btw)\s+/i, '').replace(/^(?:i|we)(?:['’]ve got| have(?: got)?|['’]ve)\s+(?:(?:the|a|an|my|our)\s+)?(?=\p{L}{3})/iu, '').replace(/^your\s+(?=\p{L}+)/iu, '').replace(/^(?:are )?(?:you|we)(?: all| both)?(?: still)? (?:free|around|coming|on)(?: for| to)?\s+/i, '');
   t = t.replace(/^(?:hi|hello|dear)\b[^,]{0,30},\s*/i, '').replace(/^(?:this is\s+)?(?:just\s+)?(?:confirming|to confirm|confirmation of)\s+(?:your|the)?\s*/i, '');
   t = t.split(/\s+(?:is|are)\s*(?:on\s*)?,|\s*,\s*,|,\s*(?:(?:on|at|in)\s+(?:the|our)\b|£|meet\b|(?:finish|start)$)|\s+(?:is|has|have|are)\s+(?:been\s+)?moved\b/i)[0].replace(/\s+(?:this|next) week$/i, '');
   t = t.replace(/\s+(?:will|are going to)\s+(?=(?:visit|go|perform|walk|swim|sing)\b)/i, ' ').replace(/,\s+(?:leaving|setting off|departing|returning)\b.*$/i, '');
+  t = t.replace(/^((?:years?|yr|class|reception|nursery)\b[^,.]{0,20}?)\s+will be\s+(\p{L}+ing\b)/iu, '$1 $2');
   t = t.split(/\s+(?:will|takes place|is being held)\b|\s+and will\b|(?<=\w{3})[.;!?](?:\s|$)|,\s+(?:so|and|when|where|please|which|with|from|starting)\b|\s+(?:so please|please|which|bring|wear)\b/i)[0];
   t = t.replace(/\s+(?:will (?:be|take place|start|begin)|is|takes place|on|at|from|by|before|held|for|be|to)\s*$/i, '').replace(/\s+(?:will (?:be|take place|start|begin)|is|are|takes place)\s*$/i, '');
+  t = t.replace(/\s+(?:is|are)\s+(?:back(?: on)?|(?:now )?confirmed|booked)$/i, '').replace(/\s+(?:starts|begins|is back)\s+(?:back|again)\b.*$/i, '');
   t = t.replace(/[\s:,.–-]+$/, '').replace(/\s+/g, ' ').trim();
   return capitalise(t.length > 70 ? `${t.slice(0, 68).replace(/\s+\S*$/, '')}…` : t);
 }

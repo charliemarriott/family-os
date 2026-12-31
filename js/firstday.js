@@ -38,6 +38,39 @@ function pushHelpSheet() {
     <div class="row end"><button class="btn primary" data-action="close">Got it</button></div>`);
 }
 
+// ---------- Bringing in what they already have ----------
+function bringSheet() {
+  const row = (action, icon, title, text) => `<button class="list-item" data-action="${action}">${icon}<span class="tx"><b>${title}</b><span>${text}</span></span><span class="chev">${I.right}</span></button>`;
+  const online = !!store.backend?.feeds;
+  openSheet(`<h2>Bring in your plans</h2>
+    <p class="sub">Pick whichever you’ve got. You check everything before it goes in.</p>
+    <div class="card list">
+      ${row('bring-photo', I.camera, 'A screenshot of your calendar', 'Quickest on a phone. Shows you how.')}
+      ${row('email', I.mail, 'A letter, email or WhatsApp chat', 'Take a photo, choose a PDF, or paste the words.')}
+      ${online ? row('feed-add', I.share, 'A link to a calendar', 'Google, Apple, Outlook, school or club. Keeps itself up to date.') : ''}
+      ${row('ics-import', I.calendar, 'A calendar file', 'One that ends in .ics.')}
+      ${row('week-start', I.rotate, 'None of these', 'Tap in your normal week instead.')}
+    </div>
+    <div class="row end"><button class="btn ghost" data-action="close">Not now</button></div>`);
+}
+
+function screenshotSheet() {
+  openSheet(`<h2>Screenshot your calendar</h2>
+    <ol class="steps">
+      <li>Open the calendar you use now and show it as a <b>list</b>. In the iPhone’s own Calendar app that’s the <b>List</b> view, and it’s the one Family OS reads best.</li>
+      <li>Take a screenshot${isApple() ? ': press the <b>side button</b> and <b>volume up</b> together' : ''}. Scroll down and take another if there’s more.</li>
+      <li>Come back here and choose them, up to eight at once.</li>
+    </ol>
+    <form data-form="email">
+      <label class="btn primary file-btn">${I.camera}Choose screenshots<input type="file" id="letterFile" accept="image/*" multiple></label>
+      <p class="hint" id="letterSay" role="status">They’re read on this phone and never sent anywhere.</p>
+      <textarea id="emailText" name="email" hidden aria-label="The words it read"></textarea>
+      <div id="emailPreview"></div>
+    </form>
+    <details class="how"><summary>I use Google Calendar</summary><p>Google’s coloured boxes are hard to read from a picture. The iPhone’s own Calendar can show the same plans: open the iPhone’s <b>Settings</b>, then <b>Apps</b>, <b>Calendar</b>, <b>Calendar Accounts</b>, and add your Google account. Then screenshot that.</p></details>
+    <p class="hint">Work or school dates further than a few weeks off are better as a link, because that stays up to date.</p>`);
+}
+
 // ---------- A normal week ----------
 const DAYS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
 const LONG = ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'];
@@ -141,6 +174,8 @@ function sendInvite(id) {
 export function firstDayClick(action, el, id) {
   switch (action) {
     case 'guide-install': installSheet(); return true;
+    case 'bring': bringSheet(); return true;
+    case 'bring-photo': screenshotSheet(); return true;
     case 'push-help': pushHelpSheet(); return true;
     case 'week-start': added = []; weekSheet(); return true;
     case 'week-idea': $id('wkTitle').value = el.dataset.title; return true;

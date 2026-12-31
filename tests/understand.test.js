@@ -480,7 +480,7 @@ Kind regards, Mrs Smith`, [
   ['an appointment', `Subject: Your appointment
 
 Dear Harry, your appointment is on 21/05/2026 at 14:20 at Riverside Surgery, 12 High Street. Please arrive 10 minutes early. Call 01234 567890 to change it.`, [
-    'Your appointment | Thu 21/5 14:20-15:20',
+    'Your appointment | Thu 21/5 14:20-15:20 | at the riverside surgery',
   ]],
   ['a booking', `Booking confirmed
 Check-in: Friday 7 August 2026 from 4pm

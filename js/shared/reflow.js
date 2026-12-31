@@ -8,6 +8,8 @@
 const ITEM = /^(?:[•*·‣▪–—-]|\d{1,2}[.)])\s/;
 const DAY = /^(?:(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?s?\b|\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\d{1,2}[/.]\d{1,2}\b)/i;
 
+const MONTH = /^(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/i;
+
 export function reflow(rows) {
   const list = rows.map((r) => ({ ...r, text: r.text.replace(/\s+/g, ' ').trim().replace(/^[«»¢©®°¥e]\s+(?=[A-Z0-9])/, '- ') })).filter((r) => r.text); // bullets a camera misread
   const edge = Math.max(...list.map((r) => r.right));
@@ -19,7 +21,10 @@ export function reflow(rows) {
       const word = ((r.right - r.left) / r.text.length) * (r.text.split(' ')[0].length + 1);
       const full = last.right + word > edge * 0.99;
       const ended = /[.!?:;]$/.test(last.text);
-      if (near && full && !ITEM.test(r.text) && !(DAY.test(r.text) && (ended || /^.{3,30}?\s?[:–-]\s/.test(r.text)))) out += /\p{Ll}-$/u.test(out) && /^\p{Ll}/u.test(r.text) ? '' : ' ';
+      // "on Tuesday 5th" then "January", or a line that stops at "at the": narrow chat bubbles do this.
+      const cut = (/\b\d{1,2}(?:st|nd|rd|th)?$/.test(last.text) && MONTH.test(r.text)) || /\s(?:on|at|the|from|to|and|of|in|by|for|with|a|is)$/.test(last.text);
+      if (near && cut && !ITEM.test(r.text)) out += ' ';
+      else if (near && full && !ITEM.test(r.text) && !(DAY.test(r.text) && (ended || /^.{3,30}?\s?[:–-]\s/.test(r.text)))) out += /\p{Ll}-$/u.test(out) && /^\p{Ll}/u.test(r.text) ? '' : ' ';
       else out += near ? '\n' : '\n\n';
     }
     out += r.text; last = r;

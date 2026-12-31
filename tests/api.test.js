@@ -256,6 +256,12 @@ test('linked calendars fill themselves in', options, async () => {
   try {
     net.get = async () => '<html>';
     assert.equal((await jo.call('feeds/add', { url: 'https://example.com/a.ics', name: 'School', people: ['sam'] })).status, 400);
+    // A school's page with a Subscribe link on it is as good as the link, but never one to a private machine.
+    net.get = async (u) => (u.endsWith('.ics') ? cal(['p', 'Fair', 3]) : '<!doctype html><a href="webcal://school.example/c.ics">Subscribe</a>');
+    assert.equal((await jo.call('feeds/add', { url: 'https://school.example/dates', name: 'Page', people: ['sam'] })).count, 1);
+    await jo.call('feeds/remove', { id: (await jo.call('feeds')).feeds[0].id });
+    net.get = async () => '<!doctype html><a href="webcal://10.0.0.1/c.ics">Subscribe</a>';
+    assert.equal((await jo.call('feeds/add', { url: 'https://school.example/dates', name: 'Page', people: ['sam'] })).status, 400);
     net.get = async () => cal(['1', 'Sports day', 3], ['2', 'Play', 5]);
     assert.equal((await jo.call('feeds/add', { url: 'https://10.0.0.1/a.ics', name: 'School', people: ['sam'] })).status, 400);
     assert.equal((await jo.call('feeds/add', { url: 'webcal://example.com/secret-abc.ics', name: 'School', people: ['sam'] })).count, 2);

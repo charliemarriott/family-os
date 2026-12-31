@@ -11,7 +11,7 @@ import { Refused, loadFamily, membership, saveChanges } from './family.js';
 import { TABLES, NAMES } from '../js/backend/rows.js';
 import { changeList, byId } from '../js/backend/sync.js';
 import { store } from '../js/store.js';
-import { parseLetter } from '../js/parser.js';
+import { readPasted } from '../js/paste.js';
 import { demoAnswer, applyActions } from '../js/ai.js';
 import { fmtDay, fmtTime } from '../js/brain.js';
 
@@ -81,7 +81,7 @@ const capital = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
 // A letter or an email: keep it for them to check, because nobody has looked at it yet.
 function letter(text, state, now) {
-  const found = parseLetter(text, { people: state.people, meId: state.meId, now });
+  const found = readPasted(text, { people: state.people, meId: state.meId, now });
   if (!found.length) return 'I couldn’t find a date in that, so nothing’s been added.';
   const fresh = found.filter((r) => !state.events.some((e) => e.start === r.start && e.title.toLowerCase() === r.title.toLowerCase()));
   if (!fresh.length) return found.length === 1 ? 'That’s already in the calendar.' : 'Those are all in the calendar already.';

@@ -39,11 +39,12 @@ function steps(ui) {
     block === 'install' && { id: 'install', title: 'Get notifications', text: 'On an iPhone, Family OS has to be on your Home Screen first.', action: 'guide-install', button: 'Show me' },
     !block && wants && { id: 'push', title: 'Turn on notifications', text: 'Only when it’s a good moment for you.', action: 'push-on', button: 'Turn on' },
     block === 'blocked' && { id: 'blocked', title: 'Notifications are blocked', text: 'So messages and reminders can’t reach you here.', action: 'push-help', button: 'Fix it' },
+    !s.events.length && !seen.includes('bring') && { id: 'bring', title: 'Bring in your plans', text: 'From a calendar, a screenshot, a school letter or a WhatsApp chat. No typing.', action: 'bring', button: 'Start' },
     !s.events.some((e) => e.repeat) && !seen.includes('week') && { id: 'week', title: 'Put in your normal week', text: 'Clubs, lessons and work. Mostly tapping, about a minute.', action: 'week-start', button: 'Start' },
     owner && missing.length && missing.length < s.people.length && { id: 'invite', title: `Invite ${missing.length > 2 ? 'the family' : missing.map((p) => p.name).join(' and ')}`, text: 'It only works if everyone’s in.', action: 'invite-people', button: 'Invite' },
     recovery === false && { id: 'recovery', title: 'Save a recovery code', text: owner ? 'You run this family, so nobody else can reset your password.' : 'It gets you back in if you forget your password.', action: 'recovery-new', button: 'Get one' },
     !s.people.some((p) => p.birthday) && !seen.includes('birthdays') && { id: 'birthdays', title: 'Add the birthdays', text: 'So nobody forgets one.', action: 'birthdays', button: 'Add' },
-    feeds?.length === 0 && !seen.includes('feeds') && { id: 'feeds', title: 'Link a calendar you already use', text: 'Google, Apple, school or club. It fills itself in and stays up to date.', action: 'feed-add', button: 'Link one' },
+    feeds?.length === 0 && s.events.length > 0 && !seen.includes('feeds') && { id: 'feeds', title: 'Link a calendar you already use', text: 'Google, Apple, school or club. It fills itself in and stays up to date.', action: 'feed-add', button: 'Link one' },
     !seen.includes('times') && { id: 'times', title: 'Check your good times', text: 'When Family OS may bring things up with you.', action: 'guide-times', button: 'Check' },
   ].filter(Boolean);
 }
@@ -82,9 +83,9 @@ function feedSheet() {
   const s = store.state;
   openSheet(`<h2>Link a calendar</h2>
     <p class="sub">Paste its iCal link. Family OS copies events in and keeps them up to date. It can’t change the original.</p>
-    <details class="how"><summary>Where’s the link in Google Calendar?</summary><p>On a computer: Google Calendar, the cog, Settings, choose the calendar on the left, scroll to <b>Integrate calendar</b>, and copy <b>Secret address in iCal format</b>.</p></details>
+    <details class="how"><summary>Where’s the link in Google Calendar?</summary><ol class="steps"><li>It isn’t in Google’s app. Use a computer, or do it here in Safari: open <a class="link" href="https://calendar.google.com/calendar/r/settings" target="_blank" rel="noopener">Google Calendar’s settings</a>, tap the button at the side of the address bar, then <b>Request Desktop Website</b>.</li><li>On the left, choose the calendar’s name.</li><li>Scroll to <b>Integrate calendar</b> and copy <b>Secret address in iCal format</b>.</li></ol><p>Too fiddly? <button type="button" class="link" data-action="bring-photo">Use a screenshot instead</button>.</p></details>
     <details class="how"><summary>Apple Calendar (iCloud)</summary><p>On iPhone: Calendar, <b>Calendars</b> at the bottom, the <b>i</b> next to the calendar, turn on <b>Public Calendar</b>, then <b>Share Link</b>. Anyone who has that link can see that calendar.</p></details>
-    <details class="how"><summary>Outlook, schools and clubs</summary><p>Outlook on the web: Settings, Calendar, Shared calendars, Publish a calendar, and copy the ICS link. Schools and clubs often have a “Subscribe” or “Add to calendar” link.</p></details>
+    <details class="how"><summary>Outlook, schools and clubs</summary><p>Outlook on the web: Settings, Calendar, Shared calendars, Publish a calendar, and copy the ICS link. For a school or club, paste the address of its calendar page, and Family OS looks for the link on it.</p></details>
     <form data-form="feed">
       <div class="field"><label for="fdUrl">Calendar link</label><input id="fdUrl" name="url" placeholder="https://… or webcal://…" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" required></div>
       <div class="field"><label for="fdName">Call it</label><input id="fdName" name="name" maxlength="60" placeholder="e.g. School terms" autocomplete="off" required></div>

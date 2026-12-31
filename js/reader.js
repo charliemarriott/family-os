@@ -9,9 +9,10 @@ const FOLDER = new URL('../vendor/reader/', import.meta.url).href;
 const PAGES = 12;     // more than any school letter
 const EDGE = 2400;    // the longest side of a photo, in pixels: plenty to read, light on memory
 
-// `files` from a file box. Calls say(message) as it goes. Gives back the text.
+// `files` from a file box. Calls say(message) as it goes. Gives back { text, lines }:
+// the text has its sentences joined back up, and the lines are as they lay on the page.
 export async function readFiles(files, say = () => {}) {
-  const parts = [];
+  const parts = []; const lines = [];
   let eyes = null; // starting it is the slow part, so one does every page
   const look = async (canvas) => { eyes ??= await start(say); return seen((await eyes.recognize(canvas, { rotateAuto: true }, { blocks: true })).data.blocks); };
   try {
@@ -21,11 +22,14 @@ export async function readFiles(files, say = () => {}) {
       else if (/^text\//.test(f.type) || /\.(?:txt|eml)$/i.test(f.name)) parts.push(await f.text());
       else {
         say(`Reading the photo${which}…`);
-        parts.push(reflow(await look(await photo(f))));
+        const rows = await look(await photo(f));
+        // The clock, signal and battery along the top of a screenshot.
+        if (/^\d{1,2}[:.]\d{2}(?!.*\p{L}{4})/u.test(rows[0]?.text || '') && !/\d[:.]\d{2}.*\d[:.]\d{2}/.test(rows[0].text) && /%|\dG|\b(?:LTE|EE|O2)\b|^\d{1,2}[:.]\d{2}\W*\d{0,3}\W*$/.test(rows[0].text)) rows.shift();
+        parts.push(reflow(rows)); lines.push(rows.map((r) => r.text.trim()).join('\n'));
       }
     }
   } finally { eyes?.terminate(); }
-  return parts.join('\n\n').trim();
+  return { text: parts.join('\n\n').trim(), lines: lines.length === files.length ? lines.join('\n') : null };
 }
 
 // The lines it saw, leaving out specks and shadows it took for letters.

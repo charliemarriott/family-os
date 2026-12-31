@@ -1,7 +1,7 @@
 // Family OS: the screens and buttons.
 
 import { store, PERSON_COLOURS, uid, demoData } from './store.js';
-import { interpret, parseLetter, startOfDay, addDays, atMinutes } from './parser.js';
+import { interpret, startOfDay, addDays, atMinutes } from './parser.js';
 import {
   now, tick, fmtTime, timeOn, fmtDay, fmtDate, fmtAgo, fmtIn, eventWhen, nameOf, isFor, eventsFor, whoLabel,
   sendNow, answer, snooze, relayForRecipient, relayForSender, relayStatus, nudgesFor, rundownFor, ifYes,
@@ -16,6 +16,7 @@ import {
   homeClick, homeSubmit, weatherPlace, weatherAdvice,
 } from './home.js';
 
+import { readPasted, splitChat } from './paste.js';
 import { initFirstDay, firstDayClick, firstDaySubmit, canPush, pushBlock, isApple } from './firstday.js';
 import { initCare, guideCard, linkedCalendarsCard, safetyRows, clashWith, careClick, careSubmit, isLinked, linkedName } from './care.js';
 import { initRoutines, routineNudges, routineLines, routineClick, routineSubmit } from './routines.js';
@@ -309,7 +310,7 @@ function renderCalendar() {
     ${strip}
     <div class="row" style="margin-top:10px">
       ${ui.calDay !== null ? '<button class="btn sm primary" data-action="cal-day" data-day="">Show whole week</button>' : ''}
-      <button class="btn sm" data-action="email">${I.mail}Add from a letter or email</button>
+      <button class="btn sm" data-action="bring">${I.plus}Bring in plans</button>
       ${store.state.events.some((e) => e.repeat) ? '' : `<button class="btn sm" data-action="week-start">${I.rotate}Add your normal week</button>`}
     </div>
     ${blocks}
@@ -866,8 +867,8 @@ The school office`;
 
 function emailSheet(prefill = '') {
   openSheet(`
-    <h2>Add from a letter or email</h2>
-    <p class="sub">Take a photo of it, choose a PDF or screenshot, or paste the words. Family OS pulls out every date.</p>
+    <h2>Add from a letter, email or chat</h2>
+    <p class="sub">Take a photo of it, choose a PDF or screenshot, or paste the words. In WhatsApp, hold a message, tap any others, then Copy. Family OS pulls out every date.</p>
     <form data-form="email">
       <label class="btn primary file-btn">${I.camera}Photo or PDF<input type="file" id="letterFile" accept="image/*,application/pdf" multiple></label>
       <p class="hint" id="letterSay" role="status">It’s read on this ${matchMedia('(max-width: 899px)').matches ? 'phone' : 'device'} and never sent anywhere.</p>
@@ -892,12 +893,13 @@ async function letterFiles(input) {
   const say = (t) => { const el = $('#letterSay'); if (el) el.textContent = t; };
   label.classList.add('busy'); input.disabled = true;
   try {
-    const text = await readFiles(files, say);
+    const { text, lines } = await readFiles(files, say);
     if (!$('#emailText')) return; // closed while it was reading
     if (text.replace(/[^a-z0-9]/gi, '').length < 12) { say('I couldn’t make out any words. Try again in better light, with the page flat and filling the picture.'); return; }
     $('#emailText').value = text;
-    emailPreview(text);
-    say(found.length ? 'Check these against the letter before adding. Photos can be misread.' : 'I read it, but couldn’t find a date. The words are below if you want to fix them.');
+    emailPreview(text, null, lines);
+    if (!found.length) $('#emailText').hidden = false; // the screenshot panel keeps it out of the way
+    say(found.length ? 'Check these before adding. Photos can be misread.' : 'I read it, but couldn’t find a date. The words are below if you want to fix them.');
   } catch (e) {
     console.warn('letter', e);
     say(navigator.onLine === false ? 'This needs a signal the first time you use it.' : e.message?.startsWith('That ') ? e.message : 'That didn’t work. Try again, or paste the words instead.');
@@ -907,10 +909,10 @@ async function letterFiles(input) {
 let found = []; // what the letter had in it
 let foundIn = null; // the shared letter it came from, to clear once it's been dealt with
 
-function emailPreview(text, shared = null) {
+function emailPreview(text, shared = null, lines = null) {
   foundIn = shared?.id || null;
   // "Tomorrow" in something shared yesterday means today.
-  found = parseLetter(text, { people: store.state.people, meId: store.state.meId, now: shared?.at || now() });
+  found = readPasted(text, { people: store.state.people, meId: store.state.meId, now: shared?.at || now(), lines });
   const box = $('#emailPreview');
   if (!found.length) {
     box.innerHTML = '<div class="preview">I couldn’t find a date in that. Check it includes the day it’s on, like “Thursday 7th January”.</div>';
@@ -923,7 +925,7 @@ function emailPreview(text, shared = null) {
     ${found.map((r, i) => `<div class="found">
       <input type="checkbox" name="pick" value="${i}" ${have(r) || r.check ? '' : 'checked'} aria-label="Add ${esc(r.title)}">
       <div><input name="title${i}" value="${esc(r.title)}" aria-label="Title" maxlength="120">
-        <div class="when">${esc(foundWhen(r))}${r.location ? ` · ${esc(r.location)}` : ''}${have(r) ? ' · already in the calendar' : ''}</div>
+        <div class="when">${esc(foundWhen(r))}${r.repeat ? ' · every week' : ''}${r.location ? ` · ${esc(r.location)}` : ''}${have(r) ? ' · already in the calendar' : ''}</div>
         ${r.check ? `<div class="when check-this">Check this one: ${esc(r.check)}</div>` : ''}
         ${r.notes ? `<div class="when">${esc(r.notes)}</div>` : ''}
         <div class="chips wrap">${store.state.people.map((p) => `<button type="button" class="chip sm" data-action="email-person" data-id="${p.id}" data-n="${i}" aria-pressed="${r.people.includes(p.id) || r.people.includes('all')}">${esc(p.name)}</button>`).join('')}</div>
@@ -1092,7 +1094,7 @@ function setupComposer() {
   // A whole letter pasted in the box opens the letter reader instead.
   input.addEventListener('paste', (ev) => {
     const text = ev.clipboardData?.getData('text') || '';
-    if (text.length < 160 || ui.tab === 'ask') return;
+    if ((text.length < 160 && !splitChat(text, now())) || ui.tab === 'ask') return;
     ev.preventDefault();
     emailSheet(text); emailPreview(text);
   });
@@ -1276,7 +1278,7 @@ function onClick(ev) {
       snapshot();
       const made = picked.map((i) => ({
         id: uid(), title: form.elements[`title${i}`].value.trim() || found[i].title, people: found[i].people.length === store.state.people.length ? ['all'] : found[i].people,
-        start: found[i].start, end: found[i].end, allDay: found[i].allDay, location: found[i].location, notes: found[i].notes, source: 'email', createdBy: store.state.meId, repeat: null, repeatUntil: null, skips: [],
+        start: found[i].start, end: found[i].end, allDay: found[i].allDay, location: found[i].location, notes: found[i].notes, source: 'email', createdBy: store.state.meId, repeat: found[i].repeat || null, repeatUntil: null, skips: [],
       }));
       store.state.events.push(...made);
       if (foundIn) dropFound(foundIn);
