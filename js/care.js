@@ -75,7 +75,7 @@ export function linkedCalendarsCard() {
       ${(feeds || []).map((f) => `<div class="list-item">${I.calendar}<span class="tx"><b>${esc(f.name)}</b><span>${esc(whoText(f.people))}${f.busyOnly ? ' · shows as “Busy”' : ''}</span>
         <span ${f.problem ? 'style="color:var(--warn)"' : ''}>${esc(f.problem || (f.okAt ? `Updated ${fmtAgo(f.okAt, Date.now())}` : ''))}</span></span>
         ${f.mine ? `<button class="btn sm ghost" data-action="feed-remove" data-id="${esc(f.id)}">Remove</button>` : ''}</div>`).join('')}
-      <button class="list-item" data-action="feed-add">${I.share}<span class="tx"><b>Link a calendar</b><span>Google, Apple, Outlook, school or club. Checked every few hours.</span></span><span class="chev">${I.right}</span></button>
+      <button class="list-item" data-action="feed-add">${I.share}<span class="tx"><b>Link a calendar</b><span>You paste its link once. Checked every few hours.</span></span><span class="chev">${I.right}</span></button>
     </div>`;
 }
 

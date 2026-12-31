@@ -56,7 +56,10 @@ export function avatar(id, size = '') {
   if (id === 'all') return `<span class="avatar all ${size}" title="Everyone"></span>`;
   const p = store.person(id);
   if (!p) return '';
-  return `<span class="avatar ${size}" style="--c:${p.colour}" title="${esc(p.name)}">${esc(p.name.charAt(0))}</span>`;
+  // Mum and Monty can't both be "M".
+  const first = (n) => n.charAt(0).toUpperCase();
+  const shared = store.state.people.some((x) => x.id !== p.id && first(x.name) === first(p.name));
+  return `<span class="avatar ${size} ${shared ? 'duo' : ''}" style="--c:${p.colour}" title="${esc(p.name)}">${esc(shared ? p.name.slice(0, 2) : p.name.charAt(0))}</span>`;
 }
 
 // ---------- Pop-up panels ----------

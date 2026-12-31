@@ -12,7 +12,7 @@ import { REPEATS, dayKey } from './shared/recur.js';
 import { showSignIn, showFamilySetup, showPickPerson, showLoading, hideAuth, inviteFromLink } from './auth.js';
 import { ask, checkServerAI, saveServerKey, aiMode, aiModeLabel, ownKey, testAI, aiRundown, FREE_ROUTER } from './ai.js';
 import {
-  initHome, renderHome, renderKitchen, startKitchenClock, todayExtras, homeNudges, homeRundownLines,
+  initHome, renderHome, renderKitchen, startKitchenClock, glanceStrip, countdowns, homeNudges, homeRundownLines,
   homeClick, homeSubmit, weatherPlace, weatherAdvice,
 } from './home.js';
 
@@ -21,7 +21,7 @@ import { initFirstDay, firstDayClick, firstDaySubmit, canPush, pushBlock, isAppl
 import { initCare, guideCard, linkedCalendarsCard, safetyRows, clashWith, careClick, careSubmit, isLinked, linkedName } from './care.js';
 import { initRoutines, routineNudges, routineLines, routineClick, routineSubmit } from './routines.js';
 import { initGifts, giftClick, giftSubmit } from './gifts.js';
-import { initAhead, renderAhead, aheadClick } from './ahead.js';
+import { initAhead, problems, renderAhead, aheadClick } from './ahead.js';
 import { initLifts, liftLabel, liftSection, liftClick } from './lifts.js';
 import { understand, withAnswer } from './understand.js';
 import { act, applyChange, ctxNow } from './act.js';
@@ -54,6 +54,7 @@ const ui = {
   aiRundown: null, // { key, text }
   aiRundownBusy: false,
   net: { online: true, pending: false },
+  folds: {}, // which shut-away parts are open
   push: 'unknown', // unknown | off | on | busy
   calLink: undefined, // undefined until we've asked the server
 };
@@ -106,11 +107,7 @@ function render({ quiet = false } = {}) {
   $('#pageTitle').textContent = TITLES[ui.tab];
   const subs = {
     today: fmtDate(now()),
-    ask: aiModeLabel(),
     family: store.state.family?.name || '',
-    settings: 'Your account, preferences and this phone',
-    memory: 'Things Family OS remembers',
-    home: 'Everything that keeps the house running',
   };
   $('#pageSub').textContent = subs[ui.tab] || '';
   document.body.dataset.tab = ui.tab;
@@ -200,40 +197,52 @@ function renderToday() {
   const forMe = waitingForMe().filter((r) => r.kind !== 'remind');
   const todays = eventsFor(id, startOfDay(t), addDays(startOfDay(t), 1));
 
+  const today0 = startOfDay(t);
+  // What's on today has its own list, so it isn't said again under Coming up.
+  const listed = new Set(todays.map((e) => `ev-${e.id}-${e.start}`));
+  const coming = nudges.filter((n) => ![...listed].some((k) => n.id.startsWith(k)));
+  const over = todays.filter((e) => e.end <= t);
+  const left = todays.filter((e) => e.end > t);
+  const cd = countdowns(t).find((c) => c.days > 0 && !coming.some((n) => n.id === `cd-${c.id}`));
+  if (cd && coming.length < COMING) coming.push({ id: `cd-${cd.id}`, tone: 'later', icon: 'gift', title: cd.title, detail: `${cd.days} day${cd.days > 1 ? 's' : ''} to go`, link: 'home&countdowns' });
+
   return `
   <div class="today-grid">
     <div>
       <article class="card rundown">
-        <div class="eyebrow">Your rundown</div>
+        <button class="speak" data-action="speak" aria-label="Read my rundown to me">${I.speak}</button>
         <h2>${esc(rd.greeting)}</h2>
-        ${aiText ? `<p>${esc(aiText)}</p>` : rd.lines.map((l) => `<p>${esc(l)}</p>`).join('')}
-        <div class="row">
-          <button class="btn sm" data-action="speak">${I.speak}Read it to me</button>
-          ${aiMode() !== 'demo' ? `<button class="btn sm" data-action="ai-rundown" ${ui.aiRundownBusy ? 'disabled' : ''}>${I.ask}${ui.aiRundownBusy ? 'Writing…' : aiText ? 'Rewrite' : 'Write it with AI'}</button>` : ''}
-        </div>
+        ${(aiText ? [aiText] : cardLines(rd.lines, problems(t).length)).map((l) => `<p>${esc(l)}</p>`).join('')}
+        ${aiMode() !== 'demo' ? `<div class="row"><button class="btn sm" data-action="ai-rundown" ${ui.aiRundownBusy ? 'disabled' : ''}>${I.ask}${ui.aiRundownBusy ? 'Writing…' : aiText ? 'Rewrite' : 'Write it with AI'}</button></div>` : ''}
+        ${glanceStrip()}
       </article>
 
       ${renderAhead(t)}
       ${foundCard()}
-      ${guideCard(ui)}
       ${forMe.length ? `
       <div class="section"><h2>For you</h2><a class="link" href="#messages">All messages</a></div>
       <div class="msgs">${forMe.map(msgToMeHTML).join('')}</div>` : ''}
+      ${guideCard(ui)}
 
-      <div class="section"><h2>Today</h2><a class="link" href="#calendar">Calendar</a></div>
-      ${todays.length ? todays.map((e) => eventHTML(e, t)).join('') : '<div class="card empty">Nothing on today. Enjoy it.</div>'}
+      ${todays.length || store.state.events.length ? `<div class="section"><h2>Today</h2><a class="link" href="#calendar">Calendar</a></div>
+      ${left.length ? left.map((e) => eventHTML(e, t, today0)).join('') : `<p class="quiet">${over.length ? 'That’s everything for today.' : 'Nothing on today.'}</p>`}
+      ${over.length ? `<details class="earlier" data-fold="earlier" ${ui.folds.earlier ? 'open' : ''}><summary>Earlier today (${over.length})</summary>${over.map((e) => eventHTML(e, t, today0)).join('')}</details>` : ''}` : ''}
     </div>
 
     <div>
-      <div class="section"><h2>Coming up</h2></div>
-      <div class="nudges">
-        ${nudges.length ? nudges.slice(0, 8).map(nudgeHTML).join('') : '<div class="card empty">Nothing else coming up.</div>'}
-      </div>
-      <div class="section"><h2>At a glance</h2></div>
-      ${todayExtras()}
-      <p class="hint">Type or say things in the box below, for example <code>${esc(eg().kid)} swimming Saturday 10am</code>, <code>ask ${esc(eg().other)} to pick up milk</code> or <code>what’s on tomorrow?</code></p>
+      ${coming.length ? `<div class="section"><h2>Coming up</h2>${coming.length > COMING ? `<button class="link" data-action="coming-all" aria-expanded="${!!ui.comingAll}">${ui.comingAll ? 'Show fewer' : `Show all ${coming.length}`}</button>` : ''}</div>
+      <div class="card nudges joined">${coming.slice(0, ui.comingAll ? undefined : COMING).map(nudgeHTML).join('')}</div>` : ''}
+      ${store.state.events.length < 5 ? `<p class="hint">Type or say things in the box below, like <code>${esc(eg().kid)} swimming Saturday 10am</code>, <code>ask ${esc(eg().other)} to pick up milk</code> or <code>what’s on tomorrow?</code></p>` : ''}
     </div>
   </div>`;
+}
+const COMING = 5;
+
+// The whole rundown is for reading out. The card says it in a glance, and leaves
+// out what has its own place on the screen.
+function cardLines(lines, toSort) {
+  const rest = (toSort ? lines.slice(1) : lines).filter((l) => !/^(?:Dinner tonight:|Your jobs:|\d+ days? until )/.test(l));
+  return [...(toSort ? [`${toSort === 1 ? 'One thing needs' : `${toSort} things need`} sorting.`] : []), ...rest].slice(0, 3);
 }
 
 // Names from this family for the examples, so they make sense to whoever's reading.
@@ -280,7 +289,7 @@ function renderCalendar() {
     <strong>${weekLabel}</strong>
     <div class="row">
       <button class="icon-btn" data-action="week" data-n="-1" aria-label="Previous week">${I.left}</button>
-      <button class="btn sm ghost" data-action="week" data-n="0">This week</button>
+      ${ws === mondayOf(t) ? '' : '<button class="btn sm ghost" data-action="week" data-n="0">This week</button>'}
       <button class="icon-btn" data-action="week" data-n="1" aria-label="Next week">${I.right}</button>
     </div>
   </div>
@@ -295,27 +304,42 @@ function renderCalendar() {
   </div>`;
 
   const shown = ui.calDay !== null ? [ui.calDay] : days;
-  const blocks = shown.map((d) => {
+  const label = (d) => fmtDay(d, t);
+  const blocks = [];
+  let blank = [];
+  // Days with nothing on share a line, so the week isn't mostly gaps.
+  const flush = () => {
+    if (!blank.length) return;
+    const names = blank.length > 2 ? `${label(blank[0])} to ${label(blank.at(-1))}` : blank.map(label).join(' and ');
+    blocks.push(`<p class="quiet free"><b>${names}</b> Nothing on</p>`);
+    blank = [];
+  };
+  for (const d of shown) {
     const list = evs(d);
-    const isToday = startOfDay(t) === d;
-    if (!list.length && ui.calDay === null && d < startOfDay(t)) return '';
-    return `<section class="day-block ${isToday ? 'is-today' : ''}">
-      <h3>${fmtDay(d, t)}<span>${new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}</span></h3>
-      ${list.length ? list.map((e) => eventHTML(e, t, d)).join('') : '<div class="hint" style="margin:0 2px 6px">Nothing on</div>'}
-    </section>`;
-  }).join('');
+    if (!list.length) { if (ui.calDay !== null || d >= startOfDay(t)) blank.push(d); continue; }
+    flush();
+    blocks.push(`<section class="day-block ${startOfDay(t) === d ? 'is-today' : ''}">
+      <h3>${label(d)}<span>${new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}</span></h3>
+      ${list.map((e) => eventHTML(e, t, d)).join('')}
+    </section>`);
+  }
+  flush();
+  const bring = `<button class="btn sm ${store.state.events.length ? '' : 'primary'}" data-action="bring">${I.plus}Bring in plans</button>
+      ${store.state.events.some((e) => e.repeat) ? '' : `<button class="btn sm" data-action="week-start">${I.rotate}Add your normal week</button>`}`;
 
+  if (!store.state.events.length) {
+    return `${chips}${strip}
+    <div class="card start"><span class="ic">${I.calendar}</span><h2>Nothing in here yet</h2>
+      <p>Bring in a calendar you already use, or a screenshot, letter or WhatsApp chat. Or type something in the box below, like <b>${esc(eg().kid)} dentist Thursday 3pm</b>.</p>
+      <div class="row">${bring}</div></div>`;
+  }
   return `
     ${chips}
     ${strip}
-    <div class="row" style="margin-top:10px">
-      ${ui.calDay !== null ? '<button class="btn sm primary" data-action="cal-day" data-day="">Show whole week</button>' : ''}
-      <button class="btn sm" data-action="bring">${I.plus}Bring in plans</button>
-      ${store.state.events.some((e) => e.repeat) ? '' : `<button class="btn sm" data-action="week-start">${I.rotate}Add your normal week</button>`}
-    </div>
-    ${blocks}
-    <p class="hint">To add something, type it in the box below, like <code>${esc(eg().kid)} dentist Thursday 3pm</code> or <code>${esc(eg().kid)} swimming every Tuesday 4:30pm</code>. Tap anything to change it.</p>
-    <p class="hint">Already use another calendar? <a class="link" href="#settings">Connect it in Settings</a></p>`;
+    ${ui.calDay !== null ? '<div class="row" style="margin-top:10px"><button class="btn sm" data-action="cal-day" data-day="">Show whole week</button></div>' : ''}
+    ${blocks.join('') || '<p class="quiet">Nothing on the rest of this week.</p>'}
+    <div class="row foot">${bring}</div>
+    ${store.state.events.length < 5 ? `<p class="hint">Or type it in the box below, like <code>${esc(eg().kid)} swimming every Tuesday 4:30pm</code>. Tap anything to change it.</p>` : ''}`;
 }
 
 function msgToMeHTML(r) {
@@ -378,17 +402,14 @@ function renderMessages() {
   const list = ui.msgTab === 'to' ? toMe : fromMe;
   const tpl = ui.msgTab === 'to' ? msgToMeHTML : msgFromMeHTML;
   const empty = ui.msgTab === 'to'
-    ? 'Nothing for you right now. Messages arrive when you’re likely to be free, not the moment they’re sent.'
-    : 'You haven’t passed anything on yet. Type something like “ask ' + eg().other + ' to pick up milk” below.';
+    ? 'Nothing for you right now. When someone passes something on, it arrives when you’re likely to be free, not the moment it’s sent.'
+    : 'Nothing sent yet. Try typing “ask ' + eg().other + ' to pick up milk” below. Family OS waits until they’re likely to be free, then chases until it’s done.';
 
   return `
     <div class="seg" role="group" aria-label="Which messages">
       <button data-action="msg-tab" data-id="to" aria-pressed="${ui.msgTab === 'to'}">For me</button>
       <button data-action="msg-tab" data-id="from" aria-pressed="${ui.msgTab === 'from'}">Sent by me</button>
     </div>
-    <p class="hint">${ui.msgTab === 'to'
-      ? 'When someone asks Family OS to pass something on, it waits for a good moment for you instead of interrupting.'
-      : 'Family OS holds what you send until the other person is likely to be free, then chases reminders until they’re done.'}</p>
     <div class="msgs" style="margin-top:12px">${list.length ? list.map(tpl).join('') : `<div class="card empty">${empty}</div>`}</div>`;
 }
 
@@ -415,11 +436,11 @@ const suggestions = () => [
 function renderAsk() {
   const chat = store.state.chat;
   const mode = aiMode();
-  const intro = `<div class="card ask-intro">
-      <div class="eyebrow">${I.ask} Your family assistant</div>
-      <p>Ask about anyone’s plans, add things, pass messages on, or tell me things to remember. I can see the family calendar, messages and memory.</p>
-      ${mode === 'demo' ? `<p class="hint" style="margin:8px 0 0">For now it follows simple rules, so keep questions short. <a class="link" href="#settings">${isDemo() || isOwner() ? 'Switch on real AI' : 'About real AI'}</a></p>` : ''}
+  const intro = chat.length ? '' : `<div class="ask-intro">
+      <h2>What do you need, ${esc(nameOf(store.state.meId))}?</h2>
+      <p>Ask about anyone’s plans, add things, pass a message on, or tell me something to remember.</p>
     </div>`;
+  const ai = mode === 'demo' ? `<p class="hint">It understands everyday sentences about your family. <button class="link" data-action="open-fold" data-id="ai">${isDemo() || isOwner() ? 'Add AI for harder questions' : 'About AI'}</button></p>` : '';
   const bubbles = chat.slice(-60).map((m) => `
     <div class="bubble ${m.role}">
       <div class="bubble-text">${esc(m.text).replace(/\n/g, '<br>')}</div>
@@ -431,8 +452,8 @@ function renderAsk() {
     <div class="chat">${bubbles}
       ${ui.askBusy ? '<div class="bubble assistant thinking"><span></span><span></span><span></span></div>' : ''}
     </div>
-    ${chat.length && !ui.askBusy ? '' : `<div class="chips wrap">${suggestions().map((s) => `<button class="chip" data-action="ask-suggest" data-text="${esc(s)}">${esc(s)}</button>`).join('')}</div>`}
-    ${chat.length ? '<div class="row" style="margin-top:6px"><button class="btn sm ghost" data-action="clear-chat">Clear this conversation</button></div>' : ''}`;
+    ${chat.length && !ui.askBusy ? '' : `<div class="card list asks">${suggestions().map((s) => `<button class="list-item" data-action="ask-suggest" data-text="${esc(s)}"><span class="tx">${esc(s)}</span><span class="chev">${I.right}</span></button>`).join('')}</div>`}
+    ${chat.length ? '<div class="row" style="margin-top:6px"><button class="btn sm ghost" data-action="clear-chat">Clear this conversation</button></div>' : ai}`;
 }
 
 // `undoTo` also takes back anything done just before this was asked.
@@ -486,8 +507,7 @@ function renderMemory() {
             ${m.private ? `<span class="pill">${I.lock}Private</span>` : ''}
             ${m.source === 'ai' ? '<span class="pill">From a chat</span>' : ''}
             <time>${esc(fmtAgo(m.created))}${m.ownerPerson ? ` · ${esc(nameOf(m.ownerPerson))}` : ''}</time></div>
-          <p>${esc(m.text)}</p>
-          <div class="row end"><button class="icon-btn" data-action="mem-delete" data-id="${m.id}" aria-label="Forget: ${esc(m.text.slice(0, 60))}">${I.trash}</button></div>
+          <div class="mem-line"><p>${esc(m.text)}</p><button class="icon-btn" data-action="mem-delete" data-id="${m.id}" aria-label="Forget: ${esc(m.text.slice(0, 60))}">${I.trash}</button></div>
         </article>`).join('') : `<div class="card empty">${f === 'all' ? 'Nothing saved yet. Add something above, or tell the assistant “remember that…”.' : `Nothing saved about ${esc(nameOf(f))} yet.`}</div>`}
     </div>`;
 }
@@ -507,16 +527,22 @@ function renderFamily() {
     <div class="card list">
       ${s.people.map((x) => `
         <button class="list-item" data-action="edit-person" data-id="${x.id}">${avatar(x.id)}
-          <span class="tx"><b>${esc(x.name)}${x.id === s.myPersonId ? ' (you)' : ''}</b><span>${x.userId ? 'Has joined' : 'Hasn’t joined yet'}</span><span>Good times: ${esc(timesText(x))}</span></span><span class="chev">${I.right}</span>
+          <span class="tx"><b>${esc(x.name)}${x.id === s.myPersonId ? ' (you)' : ''}</b><span>${x.userId ? 'Has joined' : 'Hasn’t joined yet'}</span></span><span class="chev">${I.right}</span>
         </button>`).join('')}
     </div>
-    <p class="hint">“Good times” are when Family OS is allowed to bring up messages and reminders, so it never interrupts at a bad moment. It also skips anything in that person’s calendar.</p>
+    <p class="hint">Tap someone to set their birthday, and the good times to reach them.</p>
 
     <a class="card list-item link-card" href="#memory">${I.memory}<span class="tx"><b>Memory</b><span>${s.memories.length} things Family OS remembers about the family</span></span><span class="chev">${I.right}</span></a>
     <a class="card list-item link-card" href="#settings">${I.settings}<span class="tx"><b>Settings</b><span>Account, preferences, AI and this phone</span></span><span class="chev">${I.right}</span></a>`;
 }
 
 // ---------- Settings ----------
+// Things most people set up once or never stay shut until they're wanted.
+function fold(id, icon, title, sub, html) {
+  const body = html.trim(); // its own heading is hidden, as this row says it
+  return body ? `<details data-fold="${id}" ${ui.folds[id] ? 'open' : ''}><summary class="list-item">${icon}<span class="tx"><b>${title}</b><span>${esc(sub)}</span></span><span class="chev">${I.right}</span></summary>${body}</details>` : '';
+}
+
 function toggle(pref, label, sub) {
   const on = !!store.state.prefs[pref];
   return `<label class="list-item switch-row"><span class="tx"><b>${label}</b><span>${sub}</span></span>
@@ -529,6 +555,7 @@ function renderSettings() {
   const p = store.person(s.myPersonId);
   const prefs = s.prefs;
   const mode = aiMode();
+  const linked = linkedCalendarsCard();
   const offset = s.device.clockOffset || 0;
   const provider = { google: 'Google', email: 'Email and password', guest: 'Guest (demo)' }[u.provider] || u.provider;
   const hours = [5, 6, 7, 8, 9];
@@ -564,10 +591,16 @@ function renderSettings() {
       <label class="list-item"><span class="tx"><b>Appearance</b><span>Light, dark or match the phone</span></span>
         <select data-pref="theme">${[['system', 'Match phone'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => `<option value="${v}" ${prefs.theme === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       ${toggle('composerAI', 'Answer questions I type', 'Typing “what’s on tomorrow?” in any screen’s box opens Ask')}
-      ${toggle('aiRundown', 'AI-written rundown', mode === 'demo' ? 'Needs AI switched on below' : 'A warmer morning summary, written by the AI each day')}
+      ${toggle('aiRundown', 'AI-written rundown', mode === 'demo' ? 'Needs the AI assistant switched on' : 'A warmer morning summary, written by the AI each day')}
     </div>
 
-    <div class="section"><h2>AI assistant</h2></div>
+    <div class="section"><h2>Connect other things</h2></div>
+    <div class="card folds">
+      ${fold('feeds', I.calendar, 'Linked calendars', linked.includes('var(--warn)') ? 'One of them needs looking at' : 'Google, Apple, Outlook, school or club', linked)}
+      ${fold('quick', I.mic, 'Siri and Share', 'Add things without opening the app', quickCard())}
+      ${fold('muse', I.messages, 'Muse', 'Let your own Muse see the calendar', museCard())}
+      ${fold('share', I.share, 'Share with other calendars', 'See the family calendar in Google, Apple or Outlook', backend.isDemo ? '' : calendarLinkCard())}
+      ${fold('ai', I.ask, 'AI assistant', mode === 'demo' ? 'Off. Optional and free' : aiModeLabel(mode), `
     <div class="card note">
       <p style="margin-top:0"><b>${esc(aiModeLabel(mode))}.</b></p>
       ${!backend.isDemo && mode === 'server' ? '<p>Uses free models through OpenRouter. The key is kept on the server.</p>' : ''}
@@ -595,12 +628,8 @@ function renderSettings() {
         <button class="btn sm" type="submit">Save</button>
       </form>
       ${mode !== 'demo' ? '<div class="row" style="margin-top:10px"><button class="btn sm" data-action="test-ai">Test the AI</button></div>' : ''}
+    </div>`)}
     </div>
-
-    ${quickCard()}
-    ${museCard()}
-    ${linkedCalendarsCard()}
-    ${backend.isDemo ? '' : calendarLinkCard()}
 
     <div class="section"><h2>Connection</h2></div>
     <div class="card note">
@@ -1203,6 +1232,8 @@ function onClick(ev) {
     }
     case 'close': closeSheet(); break;
     case 'speak': speakRundown(); break;
+    case 'coming-all': ui.comingAll = !ui.comingAll; render(); break;
+    case 'open-fold': ui.folds[id] = true; location.hash = '#settings'; setTimeout(() => $(`[data-fold="${id}"]`)?.scrollIntoView({ block: 'center' }), 60); break;
 
     case 'done':
       snapshot(); answer(id); render();
@@ -1723,6 +1754,8 @@ function onKey(e) {
 async function start() {
   document.addEventListener('click', onClick);
   document.addEventListener('submit', onSubmit);
+  // Redrawing mustn't shut what they've just opened.
+  document.addEventListener('toggle', (ev) => { const k = ev.target.dataset?.fold; if (k && ev.target.isConnected) ui.folds[k] = ev.target.open; }, true);
   document.addEventListener('change', onPrefChange);
   document.addEventListener('change', (ev) => { if (ev.target.id === 'letterFile') letterFiles(ev.target); });
   $('#scrim').addEventListener('click', closeSheet);

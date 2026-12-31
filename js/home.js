@@ -254,7 +254,7 @@ export function weatherAdvice(personId, ref = now()) {
   return weatherSays(hours, store.state, personId, day, day).map((x) => (evening ? `Tomorrow: ${x[0].toLowerCase()}${x.slice(1)}` : x));
 }
 
-function weatherCard({ big = false } = {}) {
+function weatherCard() {
   const w = weather();
   const place = weatherPlace();
   if (!place) {
@@ -266,12 +266,12 @@ function weatherCard({ big = false } = {}) {
     const [, dic] = wxInfo(w.daily.weather_code[i + 1]);
     return `<span class="wx-day"><small>${new Date(d).toLocaleDateString('en-GB', { weekday: 'short' })}</small>${WX_ICON[dic]}<b>${Math.round(w.daily.temperature_2m_max[i + 1])}°</b></span>`;
   }).join('');
-  return `<${big ? 'div' : 'button'} class="card wx ${big ? 'big' : ''}" ${big ? '' : 'data-action="wx-place"'}>
+  return `<div class="card wx big">
     <span class="wx-ic">${WX_ICON[ic]}</span>
     <span class="tx"><b>${Math.round(w.current.temperature_2m)}° <em>${esc(desc)}</em></b>
       <span>${esc(w.place.name)} · feels ${Math.round(w.current.apparent_temperature)}° · ${Math.round(w.daily.temperature_2m_min[0])}° to ${Math.round(w.daily.temperature_2m_max[0])}°</span></span>
     <span class="wx-days">${days}</span>
-  </${big ? 'div' : 'button'}>`;
+  </div>`;
 }
 
 // ---------- Typed commands ----------
@@ -365,8 +365,10 @@ export function renderHome(ui) {
     <button role="tab" data-action="home-tab" data-id="${s.id}" aria-selected="${sub === s.id}">${s.label}${counts[s.id] ? `<span class="badge">${counts[s.id]}</span>` : ''}</button>`).join('')}</div>`;
   const body = { shopping: renderShopping, meals: () => renderMeals(ui), chores: renderChores, kit: renderKit, countdowns: () => `<div class="section"><h2>Counting down</h2></div>${renderCountdowns()}${renderGifts()}${renderRenewals()}` }[sub]();
   return `${tabs}${body}
-    <a class="card list-item link-card" href="#family">${I.family}<span class="tx"><b>Family</b><span>People, good times, birthdays and the invite code</span></span><span class="chev">${I.right}</span></a>
-    <a class="card list-item link-card" href="#kitchen">${I.screen}<span class="tx"><b>Kitchen display</b><span>A big, glanceable screen for a tablet on the fridge</span></span><span class="chev">${I.right}</span></a>`;
+    <div class="glance more">
+      <a href="#family" class="card g">${I.family}<b>Family</b></a>
+      <a href="#kitchen" class="card g">${I.screen}<b>Kitchen display</b></a>
+    </div>`;
 }
 
 function renderShopping() {
@@ -379,7 +381,7 @@ function renderShopping() {
   const order = [...AISLES.map(([n]) => n), 'Other'].filter((n) => groups[n]);
   const row = (x) => `<label class="check-row ${x.done ? 'done' : ''}">
       <input type="checkbox" data-action="shop-toggle" data-id="${x.id}" ${x.done ? 'checked' : ''}>
-      <span class="tx"><b>${esc(x.text)}</b>${x.addedBy ? `<span>Added by ${esc(nameOf(x.addedBy))}</span>` : ''}</span>
+      <span class="tx"><b>${esc(x.text)}</b></span>${x.addedBy ? `<span class="by" title="Added by ${esc(nameOf(x.addedBy))}">${avatar(x.addedBy, 'sm')}<span class="sr-only">Added by ${esc(nameOf(x.addedBy))}</span></span>` : ''}
       <button type="button" class="icon-btn sm" data-action="shop-delete" data-id="${x.id}" aria-label="Remove ${esc(x.text)}">×</button>
     </label>`;
   return `
@@ -389,14 +391,14 @@ function renderShopping() {
     </form>
     ${usual.length ? `<div class="section"><h2>Probably running low</h2>${usual.length > 1 ? '<button class="link" data-action="usual-all">Add all</button>' : ''}</div>
       <div class="chips wrap">${usual.map((x) => `<button type="button" class="chip" data-action="usual-add" data-id="${esc(x.key)}" aria-label="Add ${esc(x.text)}">${I.plus}${esc(x.text)}</button>`).join('')}</div>` : ''}
-    ${open.length ? order.map((n) => `<div class="section"><h2>${esc(n)}</h2></div><div class="card list">${groups[n].map(row).join('')}</div>`).join('')
-      : '<div class="card empty">The list is empty. Add things above, or type “we need milk” in the box at the bottom of any screen.</div>'}
+    ${open.length ? `<div class="card list aisles">${order.map((n) => `<h3>${esc(n)}</h3>${groups[n].map(row).join('')}`).join('')}</div>`
+      : '<div class="card empty">Nothing to buy. Add things above, or type “we need milk” in the box below on any screen.</div>'}
     ${done.length ? `<div class="section"><h2>In the trolley</h2><button class="link" data-action="shop-clear">Clear ${done.length}</button></div>
       <div class="card list">${done.map(row).join('')}</div>` : ''}
     ${open.length ? `<div class="row" style="margin-top:12px">
       <button class="btn sm" data-action="shop-share">${I.share}Send the list</button>
     </div>` : ''}
-    <p class="hint">Sorted into aisles automatically. Anyone in the family can add to it, and it’s the same list on every phone.</p>`;
+`;
 }
 
 function renderMeals(ui) {
@@ -411,12 +413,12 @@ function renderMeals(ui) {
       <strong>${label}<small>${planned} of 7 planned</small></strong>
       <div class="row">
         <button class="icon-btn" data-action="meal-week" data-n="-1" aria-label="Previous week">${I.left}</button>
-        <button class="btn sm ghost" data-action="meal-week" data-n="0">This week</button>
+        ${ws === mondayOf(t) ? '' : '<button class="btn sm ghost" data-action="meal-week" data-n="0">This week</button>'}
         <button class="icon-btn" data-action="meal-week" data-n="1" aria-label="Next week">${I.right}</button>
       </div>
     </div>
     <div class="meals">
-      ${days.map((d) => {
+      ${days.filter((d) => ws !== mondayOf(t) || d >= startOfDay(t) || mealOn(d)).map((d) => {
         const m = mealOn(d);
         const isToday = startOfDay(t) === d;
         const past = d < startOfDay(t);
@@ -507,7 +509,7 @@ export function renderKitchen() {
   <div class="kitchen">
     <header class="k-head">
       <div><div class="k-clock" id="kClock">${fmtTime(t)}</div><div class="k-date">${new Date(t).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</div></div>
-      ${weatherCard({ big: true })}
+      ${weatherCard()}
       <a class="btn sm k-exit" href="#home">Exit</a>
     </header>
     <div class="k-grid">
@@ -534,18 +536,31 @@ export function startKitchenClock() {
 }
 
 // ---------- Today screen extras ----------
-export function todayExtras() {
+export function glanceStrip() {
   const t = now();
   const meal = mealOn(t);
   const shop = items('shop').filter((x) => !x.done).length;
-  const cd = countdowns(t)[0];
-  return `
-    ${weatherCard()}
-    <div class="glance">
-      <a href="#home&meals" class="card g">${I.meal}<span><small>Dinner tonight</small><b>${meal ? esc(meal.title) : 'Not planned'}</b></span></a>
-      <a href="#home&shopping" class="card g">${I.cart}<span><small>Shopping list</small><b>${shop} thing${shop === 1 ? '' : 's'}</b></span></a>
-      ${cd ? `<a href="#home&countdowns" class="card g">${I.gift}<span><small>${esc(cd.title)}</small><b>${daysText(cd.days)}${cd.days > 1 ? ' to go' : ''}</b></span></a>` : ''}
-    </div>`;
+  const w = weather();
+  const place = weatherPlace();
+  const [desc, ic] = w?.current ? wxInfo(w.current.weather_code) : ['', place ? 'cloud' : 'partsun'];
+  const cell = (icon, small, big, attrs, tag = 'a') => `<${tag} ${attrs}>${icon}<small>${small}</small><b>${esc(big)}</b></${tag}>`;
+  return `<div class="strip">
+    ${cell(WX_ICON[ic], w?.current ? esc(desc) : 'Weather', w?.current ? `${Math.round(w.current.temperature_2m)}°` : place ? '…' : 'Add town', `data-action="${place ? 'wx-open' : 'wx-place'}"`, 'button')}
+    ${cell(I.meal, 'Dinner', meal ? meal.title : 'Not planned', 'href="#home&meals"')}
+    ${cell(I.cart, 'Shopping', shop ? `${shop} to buy` : 'All done', 'href="#home&shopping"')}
+  </div>`;
+}
+
+function weatherSheet() {
+  const w = weather();
+  const days = !w?.daily ? '' : w.daily.time.slice(0, 7).map((d, i) => {
+    const [desc, ic] = wxInfo(w.daily.weather_code[i]);
+    return `<div class="list-item">${WX_ICON[ic]}<span class="tx"><b>${i ? new Date(d).toLocaleDateString('en-GB', { weekday: 'long' }) : 'Today'}</b><span>${esc(desc)}</span></span><b>${Math.round(w.daily.temperature_2m_min[i])}° to ${Math.round(w.daily.temperature_2m_max[i])}°</b></div>`;
+  }).join('');
+  openSheet(`<h2>${esc(weatherPlace()?.name || 'Weather')}</h2>
+    <p class="sub">${w?.current ? `${Math.round(w.current.temperature_2m)}° now, feels like ${Math.round(w.current.apparent_temperature)}°.` : 'The forecast hasn’t arrived yet. It needs a signal.'}</p>
+    ${days ? `<div class="card list">${days}</div>` : ''}
+    <div class="row end"><button class="btn ghost" data-action="wx-place">Change town</button><button class="btn primary" data-action="close">Done</button></div>`);
 }
 
 // ---------- Calendar files (.ics) ----------
@@ -755,6 +770,7 @@ export function homeClick(a, el, id, ui) {
     }
     case 'cd-delete': snapshot(); s.items = s.items.filter((x) => x.id !== id); save(); toast('Removed', '', { undo: true }); return true;
     case 'wx-place': placeSheet(); return true;
+    case 'wx-open': weatherSheet(); return true;
     case 'ics-export': exportIcs(); return true;
     case 'ics-import': icsSheet(); return true;
     default: return false;

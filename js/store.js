@@ -81,7 +81,7 @@ export function demoData(now) {
     ev('Nativity play', ['monty', 'mum', 'dad'], at(nextWed, 14, 0), 1.5, { source: 'email', location: 'School hall' }),
     ev('Dentist', ['harry'], at(nextThu, 15, 0), 1, { source: 'email' }),
     ev("Charlie's train home", ['charlie'], at(4, 17, 45), 2, { createdBy: 'charlie', source: 'text' }),
-    ev("Monty's friend's party", ['monty'], at(nextSat, 11, 0), 2, { createdBy: 'dad' }),
+    ev('Jack’s party', ['monty'], at(nextSat, 11, 0), 2, { createdBy: 'dad' }),
     ev('Sunday lunch at Gran’s', ['all'], at(nextSun, 13, 0), 3),
     ev('Parents’ evening', ['mum', 'dad', 'harry'], at(8, 18, 0), 1.5, { source: 'email' }),
   ];
